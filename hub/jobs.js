@@ -10,6 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { OFFLINE_AFTER } from './floor.js';
 import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
+import { tidy } from './help.js';
 import { comesAfter, freedBy, inOrder } from './next.js';
 import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
@@ -27,7 +28,7 @@ const WENT_WRONG = { off: 'off', auto: 'auto', closed: 'closed', 'no-agent': 'ag
 export function nowLine(text) {
   const said = /^now:\s*([^\n?]{1,300})$/i.exec(String(text).trim())?.[1];
   if (said === undefined) return null;
-  const clean = said.replace(/\S*\\\S*/g, 'a folder').replace(/(^|[\s("'])~?\/[\w.-]+\/\S*/g, '$1a folder').replace(/\S+@\S+\.\w+/g, 'an address').replace(/[\w-]{25,}/g, 'a code').replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
+  const clean = tidy(said).replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
   return clean.length <= 120 ? clean : `${clean.slice(0, 120).replace(/\s+\S*$/, '')}…`;
 }
 export const olderThan = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)), at = x.findIndex((n, i) => n !== y[i]); return at >= 0 && x[at] < y[at]; };
@@ -288,6 +289,8 @@ export class Jobs {
       });
     }
   }
+  /** Can this person work on it at all? Work on GitHub needs an agent. */
+  able(m, { repo }) { return Boolean(m?.telegram_id && (!watched(repo) || this.store.computerOf(m.id))); }
   /** Cards that nobody has and that can start now, in the order to take them. `since` is when that became true. */
   free() {
     return this.store.sql('SELECT * FROM project WHERE closed IS NULL ORDER BY id').all().filter((p) => p.id !== this.projects.shelfId()).flatMap((p) => {
@@ -308,12 +311,11 @@ export class Jobs {
     const now = this.store.now(), free = this.free(), held = this.store.sql("SELECT project_id, owner_id, state, count(*) AS n FROM card WHERE owner_id IS NOT NULL AND state <> 'todo' GROUP BY project_id, owner_id, state").all();
     if (!free.length) return;
     const count = (which) => held.filter(which).reduce((n, h) => n + h.n, 0), busy = (id) => count((h) => h.owner_id === id && h.state === 'doing') > 0, took = (id, project) => count((h) => h.owner_id === id && h.project_id === project);
-    const able = (m, c) => m?.telegram_id && (!watched(c.repo) || this.store.computerOf(m.id)); // work on GitHub needs an agent
     for (const me of this.store.members()) {
       if (busy(me.id)) continue;
       const can = free.filter((c) => {
-        const people = this.projects.people(c.project_id).map((m) => this.store.member(m.id)), others = people.filter((m) => m.id !== me.id && able(m, c));
-        if (!able(me, c) || !people.some((m) => m.id === me.id)) return false;
+        const people = this.projects.people(c.project_id).map((m) => this.store.member(m.id)), others = people.filter((m) => m.id !== me.id && this.able(m, c));
+        if (!this.able(me, c) || !people.some((m) => m.id === me.id)) return false;
         const most = others.length > 0 && others.every((m) => took(m.id, c.project_id) < took(me.id, c.project_id));
         return !most || now - c.since >= OFFER_LATER || others.every((m) => busy(m.id));
       });
@@ -346,7 +348,7 @@ export class Jobs {
   /** The cards of their projects that need something from them, by what they need. */
   mine(me) {
     const cards = this.store.sql('SELECT c.*, p.name AS project FROM card c JOIN project p ON p.id = c.project_id JOIN project_member m ON m.project_id = p.id WHERE p.closed IS NULL AND m.member_id = ? ORDER BY c.changed').all(me.id), project = (c) => this.store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id);
-    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
+    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], helps: this.help?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
     for (const c of cards) {
       const p = project(c), on = this.pulls?.on(c.project_id, c), yours = c.owner_id === me.id;
       if (c.state === 'doing' && yours) {
@@ -364,11 +366,12 @@ export class Jobs {
     }
     const room = !cards.some((c) => c.owner_id === me.id && c.state === 'doing') && Object.values(need).every((x) => !x.length), mine = new Set(cards.map((c) => c.project_id));
     need.take = this.free().filter((c) => mine.has(c.project_id) && (room || c.made_by === me.id || c.lead_id === me.id));
+    need.help = room && !need.take.length ? this.help?.open(me) ?? [] : [];
     return need;
   }
   /** The same as messages, each with its buttons. */
   async asks(me) {
-    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me))];
+    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me)), ...need.helps.map((x) => this.help.askFor(this.help.row(x.id)))];
     for (const c of need.merge.slice(0, 5)) {
       const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
@@ -378,6 +381,7 @@ export class Jobs {
     for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
     for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
     if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c, n) => `${need.take.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, need.take.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`])]);
+    if (need.help.length) out.push(this.help.offerAsk(need.help));
     return out;
   }
 
@@ -389,7 +393,7 @@ export class Jobs {
     for (const me of this.store.members()) {
       const key = `reminded:${me.id}`;
       if (!me.telegram_id || now - Number(this.store.setting(key) ?? 0) < 20 * hours) continue;
-      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.ideas, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
+      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.ideas, ...need.helps, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
       if (!check.length && !own) continue;
       this.store.setSetting(key, String(now));
       if (own) this.tell(me, waitingText(own + check.length), [['Show me', 'waiting:all:0']]);
@@ -406,7 +410,7 @@ export class Jobs {
   /** An agent wrote something for its owner about a card. Only the owner sees it. */
   word(computer, job, text) {
     const row = this.store.sql('SELECT id FROM plan WHERE job = ? AND member_id = ?').get(String(job), computer.member_id), me = this.store.member(computer.member_id), x = row && me && this.plan(me, row.id), said = cleanLines(text, 3000);
-    if (!x || !said || said === x.text) return;
+    if (!x || !said || said === x.text || this.help?.heard(x.card_id, said)) return;
     const now = nowLine(said);
     if (now !== null) { // how it's going, for the Floor. It isn't a question, so nobody gets a message
       if (!now || now === this.store.sql('SELECT text FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(x.card_id)?.text) return;
@@ -471,19 +475,19 @@ export class Jobs {
       this.takeWriting(me); this.store.sql('UPDATE question SET writing = ? WHERE id = ?').run(this.store.now(), id);
       return q;
     }
-    this.store.sql('UPDATE question SET writing = NULL WHERE member_id = ?').run(me.id);
     const x = this.plan(me, id);
     if (!x || !x.text) throw new OfficeError('That card has moved on, so there is nothing to answer.');
-    this.store.sql('UPDATE plan SET writing = NULL WHERE member_id = ?').run(me.id); this.store.sql('UPDATE plan SET writing = ? WHERE id = ?').run(this.store.now(), id);
+    this.takeWriting(me); this.store.sql('UPDATE plan SET writing = ? WHERE id = ?').run(this.store.now(), id);
     return x;
   }
   /** The plan they are writing about, once. */
-  /** What their next message answers: { id, question }, or null. */
+  /** What their next message answers: { id, question, help }, or null. */
   takeWriting(me) {
-    const x = this.store.sql('SELECT id, writing, 0 AS question FROM plan WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 1 FROM question WHERE member_id = ? AND writing IS NOT NULL ORDER BY writing DESC LIMIT 1').get(me.id, me.id);
+    const x = this.store.sql('SELECT id, writing, 0 AS question FROM plan WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 1 FROM question WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 2 FROM help WHERE owner_id = ? AND writing IS NOT NULL ORDER BY writing DESC LIMIT 1').get(me.id, me.id, me.id);
     if (!x) return null;
     for (const table of ['plan', 'question']) this.store.sql(`UPDATE ${table} SET writing = NULL WHERE member_id = ?`).run(me.id);
-    return this.store.now() - x.writing < 30 * 60_000 ? { id: x.id, question: x.question === 1 } : null;
+    this.store.sql('UPDATE help SET writing = NULL WHERE owner_id = ?').run(me.id);
+    return this.store.now() - x.writing < 30 * 60_000 ? { id: x.id, question: x.question === 1, help: x.question === 2 } : null;
   }
   /** Cards that were handed over before their owner's program could bring a plan to the chat. */
   catchUp(me) {

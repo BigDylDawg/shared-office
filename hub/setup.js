@@ -178,6 +178,25 @@ export function offerText({ cards, agent = null, away = false, off = false }) {
       : agent ? `${then} and ${agent} gets it. You see a plan here first, and nothing is built before your OK.` : away ? `${then} to take it. Your agent can start when your computer is on, with the app and the office program open.` : `${then} to take it.`,
     ...(off ? [run('cd ~', 'node office.mjs jobs on')] : []));
 }
+// ---- helping with a card somebody else has, when there is no free one
+export const helpOfferText = (cards) => message(`Every card you could take is taken right now. Do you want to help with ${cards.length === 1 ? 'this one' : 'one of these'}?\n\n${cards.slice(0, 5).map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.owner}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more, on the Board` : ''}\n\nTap ${cards.length === 1 ? 'it' : 'one'} and I ask ${cards.length === 1 ? cards[0].owner : 'whoever has it'} first. If they say yes, a part of it becomes a card for you.`);
+export const helpAskText = ({ helper, title, agent }) => message(`${helper} offers to help with your card "${title}".\n\n${agent ? `If you say yes, ${agent} picks a part that ${helper}'s agent can do at the same time.` : `If you say yes, tell me which part ${helper} should do.`} It becomes a card of its own for ${helper}, and you keep the rest.`);
+export const helpYoursText = ({ owner, title, agent }) => message(`${owner} says yes to your help with "${title}". ${agent} is picking a part for you now, and it comes here as a card.`);
+export const helpNoText = ({ owner, title, asked }) => message(asked ? `${owner} doesn't need help with "${title}" right now. Thanks for offering.` : `There's no part of "${title}" for you right now. Thanks for offering.`);
+export const helpSlowText = ({ agent, helper, title, lost = false }) => message(`${lost ? `I couldn't reach ${agent}` : `${agent} hasn't picked a part`} for ${helper} yet, from "${title}". You can say yourself what ${helper} should do.`);
+export const helpPartText = ({ owner, helper, title, part, card, yours = false, free = false }) => message(yours ? `Your part of "${title}" is card ${card}: ${part}. ${owner} keeps the rest.` : `${free ? `A part of "${title}" is free for anyone to take now` : `${helper} does a part of "${title}" now`}. It's card ${card}: ${part}`);
+/** To the agent that works on the card, in its owner's words. */
+export const splitHelp = (helper) => [
+  `My friend ${helper} offers to help with this card. Their agent works on their own computer, with its own copy of the project.`,
+  "Pick one part that it can do at the same time as you: one that isn't started yet, and that changes other files than the ones you're working in. Write it to the file named below, and nothing else, like this:",
+  'Help: a short title', "What has to be done, in two or three short sentences, at most 400 characters, for someone who hasn't seen your plan. Say how your work and theirs fit together.",
+  'If nothing can be split off, write only this: Help: none',
+  "It becomes a card that my friends can read, so leave out folder names, passwords and anything private. Leave it in the file for a minute before your next Now line.",
+  "Then go on with the rest, and don't wait for me. Leave that part to them. I tell you when it's finished.",
+].join('\n');
+export const partGivenHelp = ({ helper, part, number }) => `${helper}'s agent does a part of this card now: "${part}". It's card ${number} on the Board. Leave that part to them and go on with the rest. I tell you when it's finished.`;
+export const partOverHelp = ({ part, by }) => (part ? `The part ${by} did for this card is finished: "${part.title}", card ${part.number}. Get the newest version of the project before you go on, and check that your work fits with it.` : 'The part of this card that somebody else was going to do is off the Board, so nobody is doing it. Do it yourself if the card still needs it.');
+
 export const waitingText = (n) => message(`${n === 1 ? 'Something has' : `${n} things have`} been waiting for you for a while.`);
 /** An idea from the group that isn't on the Board yet, for whoever leads the project. */
 export const ideaText = ({ name, project, text, title = null, why = null, fresh = false }) => message(`${name} has an idea for ${fresh ? `a new project${title ? `, "${title}"` : ''}` : project}:\n\n${text}${why ? `\n\nWhy Claude put it there: ${why}` : ''}`);

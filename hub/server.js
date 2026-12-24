@@ -198,6 +198,7 @@ export function makeServer({ store, floor, projects, jobs, publicUrl, behindProx
       const me = signedIn(req, { changes: true }), body = asJson(await readBody(req));
       if (body.action === 'move') { projects.moveCard(me, body.id, body.to ?? null); return { projects: projects.view(me) }; }
       if (body.action === 'start') { const started = projects.startFrom(me, body.id, { name: body.name }); return { projects: projects.view(me), started }; }
+      if (body.action === 'help') { const { owner } = jobs.help.ask(me, body.id); return { projects: projects.view(me), owner }; }
       if (body.action === 'send') { const card = projects.card(me, body.id).c, sent = await jobs[card.state === 'checking' ? 'check' : 'card'](me, body.id, { pressed: true }); if (sent.why) onBlocked(me, sent.why); return { projects: projects.view(me), ...sent }; }
       const anyway = body.action === 'done' && body.anyway === true && projects.card(me, body.id).p.lead_id === me.id; // the lead can still say so, in case the hub can't see the work
       const good = body.action === 'done' && !anyway, wait = good ? await jobs.looksGood(me, body.id, /^[a-f0-9]{40}$/.test(body.version) ? body.version : null) : body.action === 'ready' ? await jobs.unfinished(me, body.id) : null;

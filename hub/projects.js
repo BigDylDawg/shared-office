@@ -32,7 +32,7 @@ export function nameFrom(title) {
 
 /** Emits 'change' with the ids of the members allowed to know about it. */
 export class Projects extends EventEmitter {
-  constructor(store) { super(); this.setMaxListeners(100); this.store = store; this.onGitHub = () => undefined; this.readingOf = () => null; this.canMerge = () => false; this.workOf = () => null; this.selfOf = () => null; this.mergerOf = (p) => p.lead_id; }
+  constructor(store) { super(); this.setMaxListeners(100); this.store = store; this.onGitHub = () => undefined; this.readingOf = () => null; this.canMerge = () => false; this.workOf = () => null; this.selfOf = () => null; this.mergerOf = (p) => p.lead_id; this.helpable = () => []; }
 
   // ---- looking
   people(projectId) {
@@ -54,6 +54,7 @@ export class Projects extends EventEmitter {
   }
   /** Everything one member may see, and nothing else. */
   view(me) {
+    const helpable = new Set(this.helpable(me).map((c) => c.id));
     return this.mine(me).map((p) => {
       const shelf = p.id === this.shelfId(), people = this.people(p.id), named = (id) => this.nameOf(id), cards = this.store.sql('SELECT * FROM card WHERE project_id = ? ORDER BY number').all(p.id);
       const lead = people.find((m) => m.id === p.lead_id) ?? null, on = (c) => this.onGitHub(p.id, c);
@@ -66,7 +67,7 @@ export class Projects extends EventEmitter {
           const about = { cards, owner: named(c.owner_id), plan: x, on, read: this.readingOf(c), note: notes[0] ?? null };
           return {
           id: c.id, number: c.number, title: c.title, note: c.note, state: c.state, owner: named(c.owner_id), agent: c.agent,
-          madeBy: named(c.made_by), checkedBy: named(c.checked_by), yours: c.owner_id === me.id, given: c.given !== null, canRemove: p.lead_id === me.id || c.made_by === me.id,
+          madeBy: named(c.made_by), checkedBy: named(c.checked_by), yours: c.owner_id === me.id, given: c.given !== null, canHelp: helpable.has(c.id), canRemove: p.lead_id === me.id || c.made_by === me.id,
           made: c.made, next: shelf ? { text: 'Not started. Whoever makes it a project leads it.', you: false } : nextStep(c, { me, people, lead, ...about, canMerge: this.canMerge(me, p, c), self: this.selfOf(p, c), merger: people.find((m) => m.id === this.mergerOf(p, c)) ?? lead }),
           // For the Floor. The plan was written for its owner's own chat, so only they see it here too.
           now: nowOn(c, about), step: stepOf(c, x), changed: c.changed, notes: notes.map((n) => ({ text: n.text, at: n.added })), work: this.workOf(p.id, c),
