@@ -72,7 +72,7 @@ export class Projects extends EventEmitter {
         people: people.map(({ name, wing }) => ({ name, wing })),
         cards: (shelf ? cards : inOrder(cards, on)).map((c) => {
           const x = plan(c), notes = ['doing', 'checking'].includes(c.state) ? this.store.sql('SELECT text, added FROM progress WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 8').all(c.id, c.owner_id) : [];
-          const about = { cards, owner: named(c.owner_id), plan: x, on, read: this.readingOf(c), note: notes[0] ?? null };
+          const about = { cards, owner: named(c.owner_id), plan: x, on, read: this.readingOf(c), note: notes[0] ?? null, loose: !watched(p.repo) || on(c) === 'none' };
           return {
           id: c.id, number: c.number, title: c.title, note: c.note, state: c.state, owner: named(c.owner_id), agent: c.agent,
           madeBy: named(c.made_by), checkedBy: named(c.checked_by), yours: c.owner_id === me.id, given: c.given !== null, canHelp: helpable.has(c.id), canRemove: p.lead_id === me.id || c.made_by === me.id,

@@ -57,10 +57,11 @@ export const stepOf = (c, plan) => ({ todo: 0, checking: 3, done: 4 }[c.state] ?
  * `on(card)` says what GitHub has for a card: 'open', 'draft', 'merged', 'none', or undefined when that isn't known.
  * `read` is what Claude made of the version on GitHub: 'good', 'unsure', 'clash' (it couldn't be merged), or null.
  * `self` is set while the card's owner decides about their own finished work: 'reading' (Claude reads it first) or 'theirs'. `merger` is who adds it to the project.
+ * `loose` means nothing on GitHub will move this card on, so only its owner can say that it's done.
  * Returns { text, you } or null. `you` means it's this person's turn. `builder` means their agent should be at work, so the Board can add if it is. `empty` means there is nothing finished to
  * approve, so the Board doesn't offer to.
  */
-export function nextStep(c, { me, people, lead, cards, owner, plan, on, read = null, canMerge = false, note = null, self = null, merger = lead }) {
+export function nextStep(c, { me, people, lead, cards, owner, plan, on, read = null, canMerge = false, note = null, self = null, merger = lead, loose = false }) {
   const yours = c.owner_id === me.id, github = on(c), say = (text, you = false, more) => ({ text, you, ...more });
   const waiting = waitsFor(c, cards, on), needs = waiting && `${waiting} first`;
   if (c.state === 'todo') return say(needs ? `Needs ${needs}.` : 'Free to take.');
@@ -73,6 +74,7 @@ export function nextStep(c, { me, people, lead, cards, owner, plan, on, read = n
     if (!plan.answered && plan.ok) return yours ? say(`Your turn: answer ${c.agent} in Telegram.`, true) : say(`Waiting for ${owner} to answer ${who}.`);
     if (!plan.answered) return yours ? say('Your turn: OK the plan in Telegram.', true) : say(`Waiting for ${owner} to OK the plan.`);
     if (!plan.ok) return say(`${who} is changing the plan.`);
+    if (loose && /^(all )?(done|finished|complete)\b/i.test(note?.text ?? '')) return yours ? say(`Your turn: ${c.agent} says it's done. Tell the bot in Telegram if it is.`, true) : say(`${who} says it's done. Waiting for ${owner} to agree.`);
     if (note && !(/^waiting\b/i.test(note.text) && !waiting)) return say(`The plan is approved. Latest from ${who}: ${note.text}.`, false, { builder: owner });
     return say(`The plan is approved. ${who} builds it next.${needs ? ` It needs ${needs}.` : ''}`, false, { builder: owner });
   }

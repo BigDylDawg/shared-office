@@ -164,8 +164,34 @@ export const ownReadText = ({ title, project, work, text, verdict, leads = false
   ? `It's your card, so you can add it to ${project} yourself. Nobody else has to look first.` : `${work.cut ? 'It was too long for Claude to read all of it' : rules ? 'It changes how the project runs its tests' : "Claude didn't clearly approve it"}. ${leads ? 'You lead the project, so you decide: merge it anyway, ask a friend, or tap Not yet to go on with it.' : "So I've asked the others to check this one. Or tap Not yet to go on with it."}`}\n${work.url}`);
 /** To their own agent, in their words, when GitHub can't merge its work. */
 export const clashHelp = (base) => `GitHub can't merge the work for this card, because it clashes with something that was added since. Get the newest ${base} from GitHub, bring it into this card's branch, and sort out the clash so both pieces keep working. Run the tests, then push to the same pull request and keep it marked ready. Don't merge the pull request yourself.`;
-/** Their agent says it's done, but there is nothing on GitHub, so nothing would ever move the card on. */
-export const saidDoneText = ({ agent, title, project, text }) => message(`${agent} says "${title}" in ${project} is done:\n\n${text}\n\nThere's nothing on GitHub for it. If that's right for this card, tap It's done. If work is missing, tap Not yet and tell ${agent} what.`);
+/** To an agent, once: how it can put cards on the Board. */
+export const newCardsHelp = [
+  'From now on you can put new cards on our office\'s Board, for this card and for later ones. Do it when a card asks for new cards, or when you find a real problem or something else that has to be done and that isn\'t part of your card. Then go on with your own card.',
+  "Write them in the file named below, all at once, one under the other. After the first line of each, say what it's about in under 400 letters, in everyday words:",
+  'New card: The Run button stays grey after two quick taps\nI tapped Run twice, quickly. It stayed grey and the fight stopped. It should work again after the turn.',
+  "Keep all of it under 2500 letters. If there are more, wait for my answer, then write the rest. My answer has their numbers, so don't call a card made before that.",
+  "The app's own board is a different one, and my friends can't see it. Leave out what is on our Board already, and anything private.",
+].join('\n\n');
+/** To an agent that says its new cards are on the Board, when none came. */
+export const askCardsHelp = ({ number, done }) => [
+  `${done ? `Card ${number} is closed, but` : `You say this card is done, but`} no new cards from it have reached our office's Board. That one is a web page you can't open. The app's own board is a different one, and my friends can't see it.`,
+  "So give me the cards here, and the office makes them. Write them in the file named below, all at once, one under the other. After the first line of each, say in under 400 letters what you did, what happened and what should happen:",
+  'New card: The Run button stays grey after two quick taps\nI tapped Run twice, quickly. It stayed grey and the fight stopped. It should work again after the turn.',
+  "Keep all of it under 2500 letters. If there are more, wait for my answer, then write the rest. Leave out what is fixed by now, and anything private. This is part of the same card, so you don't need a new plan or my OK.",
+  "If there is nothing to add, write only this: Now: done, there is nothing to add",
+].join('\n\n');
+const numbers = (all) => (all.length < 2 ? `card ${all[0]}` : `cards ${all.slice(0, -1).join(', ')} and ${all.at(-1)}`);
+/** The answer to that: which numbers they got, in the order they were written. */
+export const cardsAddedHelp = ({ fresh, there, lost, full }) => [
+  ...(fresh.length ? [`Your new ${fresh.length === 1 ? 'card is' : 'cards are'} on our Board now, in the order you wrote them: ${numbers(fresh.map((c) => c.number))}.`] : []),
+  ...(there.length ? [`Already on the Board, so not added again: ${numbers(there)}.`] : []),
+  ...(lost ? [`Your message was too long, so the end is missing. Write this one again, and any that came after it: ${lost}`] : []),
+  full ?? "Don't start on them, and don't write them again. If there are more, write only those, in the same way.",
+].join('\n\n');
+/** To its owner. */
+export const foundText = ({ agent, title, project, cards, full, left }) => message(`${agent} found ${cards.length === 1 ? 'something' : `${cards.length} things`} to do while working on "${title}". ${cards.length === 1 ? "It's a card" : 'They are cards'} in ${project} now:\n\n${cards.map((c) => `${c.number}. ${c.title}`).join('\n')}\n\nI offer ${cards.length === 1 ? 'it' : 'them'} to people who have room. If one doesn't belong there, remove it on the Board.${full ? `\n\n${full}${left ? ` ${left} more didn't fit.` : ''}` : ''}`);
+/** Their agent says it's done, but there is nothing on GitHub, so nothing would ever move the card on. `watched` is false if the project isn't there at all. */
+export const saidDoneText = ({ agent, title, project, text, watched = true }) => message(`${agent} says "${title}" in ${project} is done:\n\n${text}\n\n${watched ? "There's nothing on GitHub for it. If that's right for this card, tap It's done." : "If you're happy with it, tap It's done. You can also ask a friend to look at it first."} If ${watched ? 'work' : 'something'} is missing, tap Not yet and tell ${agent} what.`);
 /** The app's own ASK ME question from their office manager. `options` are the choices it gave. */
 export const questionText = ({ agent, title, text, options }) => message(`${agent} has a question for you.${title ? `\nAbout: ${title}` : ''}\n\n${text}${options.some((o) => o.detail || brief(o.label) !== o.label) ? `\n\n${options.map((o) => `- ${o.label}${o.detail ? `: ${o.detail}` : ''}`).join('\n')}` : ''}`);
 export const notAskedText = ({ agent, title, said, why, url }) => (why === 'gone' ? message(`${agent}'s question about "${title}" was answered in the app or taken back, so I didn't pass on your answer.`) : notPassedText({ agent, title, ok: false, text: said, why, url }));

@@ -11,6 +11,7 @@ import { OFFLINE_AFTER } from './floor.js';
 import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
 import { tidy } from './help.js';
+import { withHow } from './found.js';
 import { comesAfter, freedBy, inOrder } from './next.js';
 import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
@@ -106,7 +107,7 @@ export class Jobs {
     const about = { project: p.name, repo: p.repo, title: c.title, note: c.note }, ready = watched(p.repo) ? [] : [["It's done", `finish:card:${id}`], ['Ask a friend to check', `ready:card:${id}`]]; // on GitHub, the office sees for itself when it's finished
     const plans = this.plans.get(this.live(me).computer?.id) === true; // their program can bring the plan here
     return this.send(me, {
-      key: `card:${id}`, agent, pressed, job: { ...about, reply: plans, writtenBy: this.projects.nameOf(c.made_by) },
+      key: `card:${id}`, agent, pressed, job: { ...about, note: plans ? withHow(c.note) : c.note, reply: plans, writtenBy: this.projects.nameOf(c.made_by) },
       copy: (why) => [takenText({ ...about, agent, why, url: this.url, watched: watched(p.repo) }), [this.button(me, 'card', id, agent), ...ready]],
       given: (_, j) => {
         this.projects.given(id);
@@ -327,17 +328,19 @@ export class Jobs {
       this.tell(me, offerText({ cards: can, agent: this.bossOf(me), away: Boolean(computer) && !live, off: this.wants.get(computer?.id) === 'off' }), cardButtons(can, 'take'), { quiet: hour >= 6 && hour < 14 }); // no sound at night in the US
     }
   }
-  /** An agent says its card is done, but nothing came to GitHub. For some cards that's right, and only their owner can tell. */
+  /** An agent says its card is done, but nothing came to GitHub, or the project isn't there. Only the card's owner can tell if that's right. */
   saidDone() {
     const now = this.store.now();
     for (const x of this.store.sql("SELECT p.id AS plan, p.agent, p.member_id, r.name AS project, r.repo, c.* FROM plan p JOIN card c ON c.id = p.card_id JOIN project r ON r.id = c.project_id WHERE r.closed IS NULL AND c.state = 'doing' AND c.owner_id = p.member_id AND p.ok = 1 AND p.answered = 1 AND p.id = (SELECT max(id) FROM plan WHERE card_id = c.id)").all()) {
       const note = this.store.sql('SELECT id, text, added FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(x.id), key = `said-done:${x.plan}`, me = this.ownerOf(x);
-      if (!me || !note || !/^(all )?(done|finished|complete)\b/i.test(note.text) || now - note.added < 5 * 60_000 || !watched(x.repo) || this.pulls?.on(x.project_id, x) !== 'none' || this.store.setting(key) === String(note.id)) continue;
+      if (!me || !note || !/^(all )?(done|finished|complete)\b/i.test(note.text) || now - note.added < 5 * 60_000 || !this.noWork(x) || this.store.setting(key) === String(note.id) || this.found?.pending(x.plan)) continue;
       this.store.setSetting(key, String(note.id));
-      this.tell(me, saidDoneText({ ...x, text: note.text }), this.doneButtons(x));
+      this.tell(me, saidDoneText({ ...x, text: note.text, watched: watched(x.repo) }), this.doneButtons(x));
     }
   }
-  doneButtons(x) { return [["It's done", `finish:card:${x.id}`], ['Not yet', `plan:change:${x.plan}`]]; }
+  /** Nothing on GitHub will ever move this card on: there is no work for it, or the project isn't on GitHub. */
+  noWork(c) { return !watched(c.repo) || this.pulls?.on(c.project_id, c) === 'none'; }
+  doneButtons(x) { return [["It's done", `finish:card:${x.id}`], ...(watched(x.repo) || this.projects.people(x.project_id).length < 2 ? [] : [['Ask a friend to check', `ready:card:${x.id}`]]), ['Not yet', `plan:change:${x.plan}`]]; }
   async finish(me, id) {
     const { c } = this.projects.card(me, id), work = await this.workFor(id).catch(() => null);
     if (work && !work.merged) throw new OfficeError(`There is work for "${c.title}" on GitHub, so it goes the usual way. I ask you when it's ready.`);
@@ -355,7 +358,7 @@ export class Jobs {
         const x = this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, me.id);
         if (x?.text && !x.answered) need.plans.push({ ...x, title: c.title, changed: x.added });
         else if (!x && c.given === null && c.agent) need.give.push(c);
-        else if (x && this.store.setting(`said-done:${x.id}`) && on === 'none') need.done.push({ ...c, plan: x.id, agent: x.agent });
+        else if (x && this.store.setting(`said-done:${x.id}`) && this.noWork({ ...c, repo: p.repo })) need.done.push({ ...c, repo: p.repo, plan: x.id, agent: x.agent });
       } else if (c.state === 'checking') {
         const self = this.selfOf(p, c);
         if (['none', 'draft'].includes(on)) { if (yours || p.lead_id === me.id) need.empty.push({ ...c, lead: p.lead_id === me.id }); }
@@ -377,7 +380,7 @@ export class Jobs {
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
     }
     if (need.check.length) out.push([remindText(need.check), cardButtons(need.check, 'look')]);
-    for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done, and there's nothing on GitHub for it.`, this.doneButtons(c)]);
+    for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done${watched(c.repo) ? ", and there's nothing on GitHub for it" : ''}.`, this.doneButtons(c)]);
     for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
     for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
     if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c, n) => `${need.take.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, cardButtons(need.take, 'take')]);
@@ -407,8 +410,10 @@ export class Jobs {
     const x = this.store.sql('SELECT * FROM plan WHERE id = ? AND member_id = ?').get(id, me.id), c = x && this.store.sql("SELECT * FROM card WHERE id = ? AND owner_id = ? AND state = 'doing'").get(x.card_id, me.id);
     return c && this.store.sql('SELECT id FROM plan WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(c.id).id === x.id ? { ...x, title: c.title, project: c.project_id } : null;
   }
-  /** An agent wrote something for its owner about a card. Only the owner sees it. */
-  word(computer, job, text) {
+  /** An agent wrote something about a card. New cards in it go to the Board first. */
+  word(computer, job, text) { const said = cleanLines(text, 3000); for (const part of said ? this.found?.heard(computer, job, said) ?? [said] : []) this.wrote(computer, job, part); }
+  /** The rest is for its owner, and only the owner sees it. */
+  wrote(computer, job, text) {
     const row = this.store.sql('SELECT id FROM plan WHERE job = ? AND member_id = ?').get(String(job), computer.member_id), me = this.store.member(computer.member_id), x = row && me && this.plan(me, row.id), said = cleanLines(text, 3000);
     if (!x || !said || said === x.text || this.help?.heard(x.card_id, said)) return;
     const now = nowLine(said);

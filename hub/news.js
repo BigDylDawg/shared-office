@@ -114,6 +114,11 @@ export const NEWS = [
     'Long titles are no longer cut off. That goes for project names, the notes on the Floor and my messages here. Thanks for telling us.',
     'You can rename a project you lead: on the Board, under Manage this project.',
   ] },
+  { id: 20, items: [
+    'When an agent finds a problem or more work, it can put that on the Board as a new card. I offer those to whoever has room, so there is more to pick from.',
+    "When an agent says its card is done, I ask whoever has the card if that's right. Now I also do that in projects that aren't on GitHub.",
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */
