@@ -75,6 +75,11 @@ export const NEWS = [
     'If you want that, update the office program. Press Ctrl+C in every window where it runs, paste this in one of them, and answer yes:\n',
     UPDATE,
   ] },
+  { id: 12, items: [
+    'The office has moved into one big room, the look the group voted for. Send /floor to see it.',
+    'Where someone is tells you what they do: at the desk is working, by the coffee is idle, in line at the hub is stuck. A red mark on a wing\'s sign means an agent there needs its owner.',
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** A message ready to send. `lead` goes in front of it. */

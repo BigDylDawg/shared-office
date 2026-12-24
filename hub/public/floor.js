@@ -1,9 +1,10 @@
-import { BUILDING, ROOM, WINGS, drawBuilding, drawWing } from '/art.js';
 import { $, connect, el } from '/live.js';
+import { openScene } from '/scene/scene.js';
+import { WINGS } from '/scene/wings.js';
 
 const STATE = { working: 'Working', idle: 'Idle', stuck: 'Stuck', asleep: 'Asleep', unknown: 'Here' };
-const still = matchMedia('(prefers-reduced-motion: reduce)');
-let floor = null, ahead = 0, beat = 0, board = null, projects = null, open = null; // `projects` stays null until they have arrived
+const still = matchMedia('(prefers-reduced-motion: reduce)'), dark = matchMedia('(prefers-color-scheme: dark)');
+let floor = null, ahead = 0, board = null, projects = null, open = null; // `projects` stays null until they have arrived
 
 function ago(time) {
   const minutes = Math.max(0, Math.round((Date.now() + ahead - time) / 60_000));
@@ -40,18 +41,25 @@ function glance(cards, w) {
   return line;
 }
 
-const doors = WINGS.map((look, i) => {
-  const door = el('button'), share = (n, of) => `${n / of * 100}%`;
-  Object.assign(door, { type: 'button', hidden: true, className: look.flip ? 'flip' : '', onclick: () => show(i) });
-  Object.assign(door.style, { left: share(look.at[0], BUILDING.w), top: share(look.at[1], BUILDING.h), width: share(ROOM.w, BUILDING.w), height: share(ROOM.h, BUILDING.h) });
-  $('stage').append(door);
-  return door;
-});
+// ---- the picture, with a button over each wing and a link over the board
+const doors = WINGS.map((look, i) => { const door = el('button'); Object.assign(door, { type: 'button', hidden: true, onclick: () => show(i) }); $('stage').append(door); return door; });
+const toBoard = Object.assign(el('a'), { href: '/board', title: 'Open the Board' }); toBoard.setAttribute('aria-label', 'The shared board. Open the Board'); $('stage').append(toBoard);
+const spare = () => { const { paddingLeft, paddingRight } = getComputedStyle($('live')); return Math.max(0, $('live').clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)); };
+const scene = openScene($('building'), { space: spare, onPlan(room) {
+  const put = (thing, { x, y, w, h }, within = { x: 0, y: 0, w: room.w, h: room.h }) => { for (const [side, n] of [['left', (x - within.x) / within.w], ['top', (y - within.y) / within.h], ['width', w / within.w], ['height', h / within.h]]) thing.style[side] = `${n * 100}%`; };
+  $('stage').className = room.kind; $('stage').style.setProperty('--ratio', room.w / room.h); $('stage').style.setProperty('--unit', `${100 / room.w}cqw`);
+  for (const isle of room.islands) { put(doors[isle.wing], isle); if (doors[isle.wing].firstChild) put(doors[isle.wing].firstChild, isle.note, isle); doors[isle.wing].place = (note) => put(note, isle.note, isle); }
+  put(toBoard, room.link);
+} });
+const under = (e) => scene.at(e.offsetX / $('building').clientWidth, e.offsetY / $('building').clientHeight); // somebody by the coffee, or in the line
+$('building').onclick = (e) => { const wing = under(e); if (wing !== null) show(wing); };
+$('building').onmousemove = (e) => { $('building').style.cursor = under(e) === null ? '' : 'pointer'; };
 function writeDoors() {
   floor.wings.forEach((w, i) => {
-    const cards = w.name && !away(w) ? current(w) : [], said = cards.length ? `${cards[0].title}: ${nowOf(cards[0], w).text}` : '';
-    doors[i].hidden = !w.name; doors[i].title = w.name ? `See what ${w.name}'s office is doing` : ''; doors[i].classList.toggle('full', w.agents?.filter((a) => !a.boss).length > 2);
-    if (doors[i].dataset.said !== said) { doors[i].dataset.said = said; doors[i].replaceChildren(...(said ? [el('span', said)] : [])); }
+    const cards = w.name && !away(w) ? current(w) : [], stuck = away(w) ? [] : (w.agents ?? []).filter((a) => a.state === 'stuck');
+    const said = stuck.length ? `${stuck[0].name} ${stuck.length > 1 ? `and ${stuck.length - 1} more are` : 'is'} stuck` : cards.length ? `${cards[0].title}: ${nowOf(cards[0], w).text}` : w.name && (away(w) || !w.agents.length) ? lineFor(w) : '';
+    doors[i].hidden = !w.name; doors[i].title = w.name ? `See what ${w.name}'s office is doing` : '';
+    if (doors[i].dataset.said !== said) { doors[i].dataset.said = said; doors[i].replaceChildren(...(said ? [el('span', said, stuck.length ? 'stuck' : '')] : [])); if (said) doors[i].place?.(doors[i].firstChild); }
     doors[i].setAttribute('aria-label', `${w.name}'s wing. ${said ? `${said}. ` : ''}See details`);
   });
 }
@@ -84,6 +92,7 @@ function writeDetail() {
   const list = (cards, text) => { const x = el('ul', null, 'short'); x.append(...cards.map((c) => { const row = el('li'); row.append(el('b', c.title), el('small', ` ${text(c)}`)); return row; })); return x; };
   $('detail').style.setProperty('--wing', WINGS[open].a); $('detail-name').textContent = `${w.name}'s wing`;
   if (w.agents?.length) { const who = el('ul', null, 'agents'); who.append(...w.agents.map((a) => { const row = el('li'); row.append(`${a.name}: `, el('em', STATE[a.state] ?? '', a.state)); return row; })); parts.push(who); } else parts.push(el('p', lineFor(w)));
+  if (w.agents?.some((a) => a.state === 'stuck')) parts.push(el('p', `Stuck means the app saw an agent going round in circles and stepped in. ${w.name} can open the app and have a look.`));
   parts.push(el('h3', 'Right now'));
   if (!projects) parts.push(el('p', 'Getting the cards...'));
   else if (now.length) parts.push(...now.map((c) => about(c, w)));
@@ -108,10 +117,9 @@ function write() { writeList(); writeDoors(); if (open !== null) writeDetail(); 
 function writeList() {
   const held = document.activeElement?.closest?.('#wings') ? document.activeElement.dataset.wing : null;
   $('wings').replaceChildren(...floor.wings.map((w) => {
-    const item = el('li'), picture = el('canvas');
+    const item = el('li');
     item.style.setProperty('--wing', WINGS[w.wing].a);
-    picture.setAttribute('aria-hidden', 'true');
-    item.append(picture, el('h2', w.name ? `${w.name}'s wing` : 'Free wing'), el('p', lineFor(w)));
+    item.append(el('h2', w.name ? `${w.name}'s wing` : 'Free wing'), el('p', lineFor(w)));
     const cards = w.name ? current(w) : [], rest = cards.filter((c) => !w.agents?.some((a) => a.name === c.agent));
     if (w.agents?.length) {
       const list = el('ul');
@@ -131,24 +139,27 @@ function writeList() {
   }));
   if (held !== null) document.querySelector(`#wings [data-wing="${held}"]`)?.focus();
 }
-function draw() {
-  if (!floor || document.hidden) return;
-  drawBuilding($('building'), floor.wings, beat, board);
-  document.querySelectorAll('#wings canvas').forEach((c, i) => drawWing(c, floor.wings[i], beat));
-}
 
+const draw = () => scene.show({ wings: floor.wings, board });
 connect({
   show(now) { ({ floor, ahead } = now); document.title = `${now.line} · ${floor.office}`; write(); follow(); draw(); },
   projects(list) {
     projects = list; if (floor) write();
-    const cards = list.flatMap((p) => p.cards.filter((c) => c.state !== 'done').map((c) => p.people.find((m) => m.name === c.owner)?.wing ?? null));
+    const cards = list.flatMap((p) => p.cards.filter((c) => c.state !== 'done')
+      .map((c) => ({ number: c.number, wing: p.people.find((m) => m.name === c.owner)?.wing ?? null, state: c.state })));
     board = { projects: list.length, open: cards };
-    draw();
+    if (floor) draw();
   },
 });
-setInterval(() => { if (!still.matches && $('notice').hidden) { beat++; draw(); } }, 600);
-setInterval(() => { if (floor) { write(); draw(); } }, 30_000); // keeps the times current
-addEventListener('resize', draw);
+setInterval(() => { if (floor && !document.hidden) write(); }, 30_000); // keeps the times current
 addEventListener('hashchange', () => floor && follow());
-document.addEventListener('visibilitychange', draw);
-document.fonts.load('600 20px "Pixelify Sans"').then(draw);
+
+// ---- the picture only moves while somebody can see it, and never for people who asked for less motion
+const calm = () => scene.still(still.matches), lamps = () => scene.evening(dark.matches);
+calm(); lamps(); still.addEventListener('change', calm); dark.addEventListener('change', lamps);
+let seen = true; const wake = () => scene.awake(seen && !document.hidden && $('notice').hidden);
+new IntersectionObserver(([e]) => { seen = e.isIntersecting; wake(); }).observe($('stage'));
+new MutationObserver(wake).observe($('notice'), { attributeFilter: ['hidden'] });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && floor) write(); wake(); });
+addEventListener('resize', () => scene.again());
+document.fonts.load('700 20px "Atkinson Hyperlegible"').then(() => scene.again(true));
