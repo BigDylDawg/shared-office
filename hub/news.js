@@ -106,6 +106,10 @@ export const NEWS = [
     "Someone with more temps than desks now borrows a wing nobody uses. The sign says whose temps they are.",
     "There's nothing to install or update for this.",
   ] },
+  { id: 18, items: [
+    'When a new version of a project is ready for everybody, I ask whoever leads it. One tap releases it, and then I tell the group what is new and where to find it.',
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */

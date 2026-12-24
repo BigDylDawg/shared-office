@@ -348,7 +348,7 @@ export class Jobs {
   /** The cards of their projects that need something from them, by what they need. */
   mine(me) {
     const cards = this.store.sql('SELECT c.*, p.name AS project FROM card c JOIN project p ON p.id = c.project_id JOIN project_member m ON m.project_id = p.id WHERE p.closed IS NULL AND m.member_id = ? ORDER BY c.changed').all(me.id), project = (c) => this.store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id);
-    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], helps: this.help?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
+    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], helps: this.help?.waitingFor(me) ?? [], releases: this.releases?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
     for (const c of cards) {
       const p = project(c), on = this.pulls?.on(c.project_id, c), yours = c.owner_id === me.id;
       if (c.state === 'doing' && yours) {
@@ -371,7 +371,7 @@ export class Jobs {
   }
   /** The same as messages, each with its buttons. */
   async asks(me) {
-    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me)), ...need.helps.map((x) => this.help.askFor(this.help.row(x.id)))];
+    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me)), ...need.helps.map((x) => this.help.askFor(this.help.row(x.id))), ...need.releases.map((p) => this.releases.ask(me, p))];
     for (const c of need.merge.slice(0, 5)) {
       const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
@@ -393,7 +393,7 @@ export class Jobs {
     for (const me of this.store.members()) {
       const key = `reminded:${me.id}`;
       if (!me.telegram_id || now - Number(this.store.setting(key) ?? 0) < 20 * hours) continue;
-      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.ideas, ...need.helps, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
+      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.ideas, ...need.helps, ...need.releases, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
       if (!check.length && !own) continue;
       this.store.setSetting(key, String(now));
       if (own) this.tell(me, waitingText(own + check.length), [['Show me', 'waiting:all:0']]);

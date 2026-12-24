@@ -69,7 +69,7 @@ export class Bot {
   say(chatId, content, buttons, how) { return this.telegram('sendMessage', { chat_id: chatId, ...this.dress(content, buttons, how) }); }
   /** For messages that are nice to have: someone may have blocked the bot. */
   async trySay(...args) { try { return await this.say(...args); } catch (error) { this.log(error.message); return null; } }
-  async sayToGroup(text) { const id = this.groupId(); if (id !== null) await this.trySay(id, text); }
+  async sayToGroup(text) { const id = this.groupId(); return id !== null && await this.trySay(id, text) !== null; }
 
   // ---- news. It goes out by itself when the hub starts, once. Whoever runs the office gets it too, and sees who else did.
   async sendNews() {
@@ -405,7 +405,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help', 'release'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -458,6 +458,15 @@ export class Bot {
         const p = this.projects.project(member, this.projects.startFrom(member, id)); await note('Done.');
         await this.trySay(chat.id, `${p.name} is a project now, and you lead it. Everyone in the office is in it, and I told them. Your idea is its first card.\n\nTo see it, send /board ${p.name}`);
         return keep(() => false);
+      }
+      if (what === 'release') {
+        const { releases } = this.jobs;
+        if (kind === 'no') { releases.later(member, id); await note('OK. The button stays there for later.'); return keep((data) => data !== query.data); }
+        if (!/^[a-f0-9]{40}$/.test(kind)) return note();
+        await note('Releasing it...');
+        const { over, text } = await releases.release(member, id, kind);
+        await this.trySay(chat.id, text);
+        return over ? keep(() => false) : undefined;
       }
       if (what === 'help') {
         const { help } = this.jobs;
