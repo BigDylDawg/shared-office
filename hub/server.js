@@ -132,8 +132,8 @@ export function makeServer({ store, floor, projects, jobs, publicUrl, behindProx
       const body = await readBody(req), computer = signedBy(req, path, body);
       const said = asJson(body), status = cleanStatus(said);
       if (!status) throw new Refused(400, 'bad-status');
-      if (!jobs.heard(computer, said.jobs, said.reads, said.plans)) return { ok: true }; // an old program left running beside a new one
       const version = /^\d+\.\d+\.\d+$/.test(said.version) ? said.version : null;
+      if (!jobs.heard(computer, said.jobs, said.reads, said.plans, version)) return { ok: true }; // an old program left running beside a new one
       if (version && version !== computer.link_version) { store.sql('UPDATE computer SET link_version = ? WHERE id = ?').run(version, computer.id); log(`${projects.nameOf(computer.member_id)}'s office program is now ${version}`); }
       floor.report(computer.id, status);
       if (version !== computer.link_version && said.plans === true && !store.setting(`plans:${computer.id}`)) { store.setSetting(`plans:${computer.id}`, version ?? 'yes'); jobs.catchUp(store.member(computer.member_id)); }
