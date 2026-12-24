@@ -64,8 +64,9 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
   };
   function furnish() {
     items = [];
-    room.islands.forEach((isle) => items.push(...wingPlace.things(isle, WINGS[isle.wing], look(office.wings[isle.wing]), sitterOf(isle.wing))));
-    room.places.forEach(([place, x, y, options]) => items.push(...place.things(x, y, office, options)));
+    const from = (what, list) => items.push(...list.map((item) => ({ ...item, what })));
+    room.islands.forEach((isle) => from(`Wing ${isle.wing + 1}`, wingPlace.things(isle, WINGS[isle.wing], look(office.wings[isle.wing]), sitterOf(isle.wing))));
+    room.places.forEach(([place, x, y, options], i) => from(`Place ${i + 1}`, place.things(x, y, office, options)));
     if (room.clock) items.push({ y: room.floor.y - 1, box: [room.clock - 12, room.floor.y - 104, 24, 40], rate: () => 0.05, paint: (tools) => hands(tools, room.clock, room.floor.y, new Date()) });
     for (const item of items) { item.still = !item.rate; const [x, y, w, h] = item.box; item.box = [x - 6, y - 6, w + 12, h + 12]; } // a little air, because things lean
     items.sort((a, b) => a.y - b.y);
@@ -80,8 +81,8 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     canvas.width = Math.round(room.w * scale); canvas.height = Math.round(room.h * scale);
     layer('ground', (tools) => {
       paintRoom(tools, room, { evening });
-      room.places.forEach(([place, x, y, options]) => place.ground?.(tools, x, y, office, options));
-      room.islands.forEach((isle) => wingPlace.ground(tools, isle, WINGS[isle.wing], look(office.wings[isle.wing])));
+      room.places.forEach(([place, x, y, options], i) => tools.safely(`Place ${i + 1}`, () => place.ground?.(tools, x, y, office, options)));
+      room.islands.forEach((isle) => tools.safely(`Wing ${isle.wing + 1}`, () => wingPlace.ground(tools, isle, WINGS[isle.wing], look(office.wings[isle.wing]))));
     });
     layer('glow', (glow) => layer('dim', (dim) => paintLight(dim, glow, room, office.wings, { evening, hour: new Date().getHours() + new Date().getMinutes() / 60 }), 0.5), 0.5);
     signs = room.islands.flatMap((isle) => {
@@ -213,7 +214,7 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     const standing = [...people.values()].filter((p) => p.way || p.spot).map((p) => ({ y: lying(p) ? p.spot.lies : p.y, box: boxOfPerson(p), paint: () => paintPerson(tools, p) }));
     if (bird.x) standing.push({ y: bird.y, box: [bird.x - 24, bird.y - 34, 48, 42], paint: () => pigeon(tools, bird.x, bird.y, { left: bird.left, step: bird.to ? clock : 0, peck: !bird.to && bird.peck }) });
     for (const item of [...items, ...standing].sort((a, b) => a.y - b.y)) if (hit(item.box)) {
-      if (item.still) stamp(item); else { g.save(); item.paint(tools, clock); g.restore(); }
+      if (item.still) stamp(item); else tools.safely(item.what ?? 'Somebody', () => item.paint(tools, clock));
     }
     if (flight.at) { tools.shadow(flight.at.x, flight.at.y + flight.at.low, 11, 4, 0.2); plane(tools, flight.at.x, flight.at.y, flight.at.turn, 0.95); }
     layered('dim', 'multiply'); layered('glow', evening ? 'screen' : 'soft-light');
@@ -228,7 +229,8 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
       c.height = h;
       const s = c.getContext('2d');
       s.setTransform(scale, 0, 0, scale, -x, -y);
-      item.paint(pen(s, { middle: room.middle, lean: room.lean, sharp: scale }), 0);
+      const tools = pen(s, { middle: room.middle, lean: room.lean, sharp: scale });
+      tools.safely(item.what, () => item.paint(tools, 0));
     }
     g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(item.stamp, x, y); g.setTransform(scale, 0, 0, scale, 0, 0);
   }

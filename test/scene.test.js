@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { nameSpaces, plan } from '../hub/public/scene/layout.js';
+import { pen } from '../hub/public/scene/draw.js';
+import * as wingPlace from '../hub/public/scene/places/wing.js';
 import { floorPlan } from '../hub/public/scene/paths.js';
 import { lookOf } from '../hub/public/scene/people.js';
 import { everyone, seat } from '../hub/public/scene/seating.js';
@@ -75,6 +77,36 @@ test('each wing has all it needs', () => {
   assert.equal(WINGS.length, 5);
   const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   for (const w of WINGS) { assert.match(w.a, /^#[0-9a-f]{6}$/); assert.match(w.deep, /^#[0-9a-f]{6}$/); assert.equal(typeof w.rug, 'function'); assert.equal(w.things.length, 3); assert.ok(w.things.every((t) => typeof t.paint === 'function' && t.solid.length === 2)); assert.ok(1.05 / (light(w.deep) + 0.05) >= 7, `white names can be read on ${w.deep}`); }
+});
+
+/** A pretend canvas. It draws nothing, and fails on a number that isn't one. */
+function paper() {
+  const own = { depth: 0, save() { own.depth++; }, restore() { own.depth--; }, measureText: (t) => ({ width: t.length * 50 }) };
+  const shade = { addColorStop(_, c) { assert.match(c, /^(#[0-9a-f]{6}|rgba?\([\d., ]+\))$/i); } };
+  return new Proxy(own, {
+    get: (o, k) => (k in o ? o[k] : /^create/.test(k) ? () => shade : (...all) => { for (const v of all) if (typeof v === 'number') assert.ok(Number.isFinite(v), `${String(k)}(${all.join(', ')})`); }),
+    set(o, k, v) { if (/Style$/.test(k) && typeof v === 'string') assert.match(v, /^(#[0-9a-f]{3,8}|rgba?\([\d., ]+\))$/i, `${k} is ${v}`); o[k] = v; return true; },
+  });
+}
+
+test('everything in every wing can be drawn, whoever is in and whatever stands there', () => {
+  const people = STATES.map((state, i) => ({ state, looks: lookOf(`Agent ${i}`, '#cf5a63', { boss: i === 0, temp: i === 1 }), key: `k${i}`, boss: i === 0 }));
+  for (const kind of ['wide', 'tall']) for (const n of [0, 5, 24]) for (const isle of plan(kind, office(n, n, n, n, n)).islands) for (const how of ['open', 'free', 'away', 'closed', 'boxes', 'update']) for (const here of [true, false]) {
+    const g = paper(), d = pen(g, { middle: 600, lean: 0.0006, sharp: 1 }), look = WINGS[isle.wing];
+    wingPlace.ground(d, isle, look, how);
+    for (const item of wingPlace.things(isle, look, how, (i) => ({ who: people[i % 5], here }))) for (const t of [0, 21.9]) { item.rate?.(t); item.paint(d, t); }
+    for (const thing of look.things) thing.paint(d, isle.x + 100, isle.y + 100); // also the ones that only stand there when a desk is free
+    assert.equal(g.depth, 0, `wing ${isle.wing + 1} puts the canvas back as it was`);
+  }
+});
+
+test('a mistake in one wing stays there, and is said once', () => {
+  const said = [], real = console.error; console.error = (text) => said.push(text);
+  try {
+    const g = paper(), d = pen(g, { middle: 600, lean: 0, sharp: 1 }); let after = 0;
+    for (let i = 0; i < 3; i++) { d.safely('Wing 9', () => { d.g.save(); d.g.save(); d.g.globalAlpha = 0.1; notThere(); }); after++; }
+    assert.equal(after, 3); assert.equal(g.depth, 0, 'nothing is left open for the next wing'); assert.equal(said.length, 1); assert.match(said[0], /^Wing 9 can't be drawn: ReferenceError: notThere/);
+  } finally { console.error = real; }
 });
 
 test('the hub hands out every file of the scene, and nothing that is gone', async (t) => {

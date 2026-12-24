@@ -26,6 +26,17 @@ export function chance(...seed) {
   return (n >>> 0) / 4294967296;
 }
 
+const told = new Set(), depths = new WeakMap();
+/** Counts save() and restore() on a canvas, so that whatever a broken drawing left open can be closed again. */
+function counted(g) {
+  if (depths.has(g)) return depths.get(g);
+  const now = { depth: 0 }, save = g.save.bind(g), restore = g.restore.bind(g);
+  g.save = () => { now.depth++; save(); };
+  g.restore = () => { if (now.depth) now.depth--; restore(); };
+  depths.set(g, now);
+  return now;
+}
+
 /** The tools for one canvas. `view` says where the middle of the room is and how much things lean. */
 export function pen(g, view) {
   const lean = (x, z) => x + (x - view.middle) * z * view.lean;
@@ -85,6 +96,15 @@ export function pen(g, view) {
     g.restore();
   };
 
+  /** Draws something so that a mistake in it stays there. The rest of the office goes on, and the mistake is said once in the browser's console. */
+  const safely = (what, work) => {
+    const now = counted(g), before = now.depth;
+    g.save();
+    try { work(); } catch (e) {
+      if (!told.has(what)) { told.add(what); console.error(`${what} can't be drawn: ${e.stack ?? e}`); }
+    } finally { while (now.depth > before) g.restore(); }
+  };
+
   const letters = (size) => `700 ${size}px ${FONT}`;
   const text = (words, x, y, size, c = INK, { align = 'center' } = {}) => {
     g.font = letters(size);
@@ -97,5 +117,5 @@ export function pen(g, view) {
   /** Lines of text around the middle of a space. */
   const lines = ({ lines: all, size }, x, y, c) => all.forEach((words, i) => text(words, x, y + size * (i + 0.86 - all.length / 2), size, c));
 
-  return { g, view, at, lean, rect, oval, shape, line, box, drum, shadow, cast, faded, text, measure, lines, trace };
+  return { g, view, at, lean, rect, oval, shape, line, box, drum, shadow, cast, faded, text, measure, lines, trace, safely };
 }

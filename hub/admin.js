@@ -14,6 +14,7 @@ const HELP = `Use: ${COMMAND} <command>
   floor [name]        get a link that opens the live floor
   list                who is in the office
   remove <name>       take away someone's access
+  forget <name>       forget which GitHub account is theirs, so the bot asks again
 
   backups             list the saved copies of the office
   copy > office.db    save a fresh copy of the office to a file
@@ -51,6 +52,13 @@ const commands = {
     if (m.role === 'admin') throw new Error("You can't remove the person who runs the office.");
     store.removeMember(m.id);
     return `${m.name} is out. Their access and their computer's key no longer work.`;
+  },
+  forget() { // for a wrong tap on "Yes, it's mine", or a new GitHub name
+    if (!name) throw new Error(`Say whose GitHub account: ${COMMAND} forget Riley`);
+    const m = need(name), logins = store.sql('SELECT login FROM github WHERE member_id = ?').all(m.id).map((g) => g.login);
+    if (!logins.length) return `I don't have a GitHub account for ${m.name}.`;
+    store.sql('DELETE FROM github WHERE member_id = ?').run(m.id);
+    return `Forgotten: ${list(logins)}. The bot asks ${m.name} again when it finds their next work.`;
   },
   copy() {
     if (process.stdout.isTTY) throw new Error(`Say where to save it: ${COMMAND} copy > office.db`);

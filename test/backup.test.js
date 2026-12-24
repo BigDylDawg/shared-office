@@ -116,3 +116,10 @@ test('a warning that reached nobody is tried again', (t) => {
   let tries = 0; const b = startBackups({ store, folder, log() {}, onTrouble: () => ++tries > 1 }); t.after(() => b.stop());
   b.look(); b.look(); assert.equal(tries, 2);
 });
+
+test('a wrongly confirmed GitHub account can be forgotten, and only that one', (t) => {
+  const { folder, store, dylan, riley } = office(t); t.after(() => store.close());
+  for (const [login, m] of [['somebody-else', riley], ['dylan-hub', dylan]]) store.sql('INSERT INTO github (login, member_id) VALUES (?, ?)').run(login, m.id);
+  assert.match(admin(folder, ['forget']).text, /Say whose GitHub account/); assert.match(admin(folder, ['forget', 'Riley']).text, /^Forgotten: somebody-else\. The bot asks Riley again/);
+  assert.deepEqual(store.sql('SELECT login FROM github').all().map((g) => g.login), ['dylan-hub']); assert.match(admin(folder, ['forget', 'Riley']).text, /don't have a GitHub account for Riley/);
+});
