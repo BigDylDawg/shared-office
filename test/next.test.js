@@ -1,7 +1,7 @@
 // The line on every card: what happens next, and whose turn it is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comesAfter, nextStep } from '../hub/next.js';
+import { comesAfter, inOrder, nextStep } from '../hub/next.js';
 import { Pulls } from '../hub/pulls.js';
 import { testHub } from './helpers.js';
 
@@ -43,4 +43,12 @@ test('GitHub is only quoted when it was looked at since the card moved, and othe
   told = 0; list = [pr()]; await pulls.look(); assert.equal(line(), 'Your turn: check it.'); assert.equal(told, 1, 'open Boards hear about it'); await pulls.look(); assert.equal(told, 1, 'once');
   projects.changeCard(d, one, { action: 'done' }); assert.match(line(), /^Your turn: merge it/); assert.equal(line(r), 'Waiting for Dylan to merge it.'); const before = calls; await pulls.look(); assert.equal(calls, before + 1, 'it keeps looking until the work is in');
   list = [pr({ state: 'closed', merged_at: '2026-12-24T00:00:00Z' })]; await pulls.look(); assert.equal(line(), undefined); const after = calls; await pulls.look(); assert.equal(calls, after, 'and then leaves GitHub alone');
+});
+
+test('cards to take are in the order to take them: first what can start and holds up the most', () => {
+  const card = (number, after = [], state = 'todo') => ({ id: 100 + number, number, state, note: after.length ? `After: ${after.join(', ')}. x` : 'x' }), order = (cards) => inOrder(cards, () => 'none').map((c) => c.number);
+  const real = [card(11, [], 'doing'), card(12), card(13), card(14), card(15), card(16), card(17, [13]), card(18, [12, 17]), card(19, [12]), card(20, [14, 15, 16, 18, 19]), card(21, [20])];
+  assert.deepEqual(order(real), [11, 13, 12, 14, 15, 16, 17, 18, 19, 20, 21]); assert.deepEqual(inOrder(real, () => 'none').slice(1, 4).map((c) => c.behind), [4, 4, 2]);
+  assert.deepEqual(order([card(1), card(2), card(3, [2]), card(4, [3], 'done')]), [2, 1, 3, 4]); assert.deepEqual(order([card(1), card(2), card(3)]), [1, 2, 3]);
+  assert.deepEqual(order([card(1, [2]), card(2, [1]), card(3, [3]), card(4)]), [3, 4, 1, 2], 'cards that wait for each other do not hang it');
 });

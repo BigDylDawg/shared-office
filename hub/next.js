@@ -11,6 +11,19 @@ export const comesAfter = (note) => (/\bAfter:\s*([^.\n]*)/i.exec(note ?? '')?.[
 const before = (c, cards) => comesAfter(c.note).map((n) => cards.find((x) => x.number === n)).filter((x) => x && x.id !== c.id);
 /** The cards this one had to wait for, once all of them are finished. Otherwise null. */
 export function freedBy(c, cards, on) { const all = before(c, cards); return all.length && all.every((x) => x.state === 'done' && on(x) !== 'open') ? all : null; }
+/**
+ * A project's cards with the ones nobody has in the order to take them. The rest stay where they are.
+ * Cards that can start now come first. Then what holds up the longest row of other cards, then what holds up the most of them, then the oldest.
+ * Each of them gets `behind`: how many unfinished cards wait for it, also by way of others.
+ */
+export function inOrder(cards, on) {
+  const needs = new Map(cards.map((c) => [c.id, before(c, cards)])), next = (c) => cards.filter((x) => x.state !== 'done' && needs.get(x.id).includes(c)), rows = new Map();
+  const row = (c) => { if (!rows.has(c.id)) { rows.set(c.id, 0); rows.set(c.id, Math.max(0, ...next(c).map((x) => 1 + row(x)))); } return rows.get(c.id); }; // the 0 stops cards that wait for each other from going round forever
+  const all = (c, seen = new Set()) => { for (const x of next(c)) if (x !== c && !seen.has(x)) { seen.add(x); all(x, seen); } return seen.size; };
+  const todo = cards.filter((c) => c.state === 'todo').map((c) => ({ c: { ...c, behind: all(c) }, waits: waitsFor(c, cards, on) ? 1 : 0, row: row(c) }));
+  todo.sort((a, b) => a.waits - b.waits || b.row - a.row || b.c.behind - a.c.behind || a.c.number - b.c.number);
+  return cards.map((c) => (c.state === 'todo' ? todo.shift().c : c));
+}
 /** The cards that have to be done before this one, in words, or null. */
 function waitsFor(c, cards, on) {
   const first = before(c, cards).filter((x) => x.state !== 'done' || on(x) === 'open').map((x) => x.number);

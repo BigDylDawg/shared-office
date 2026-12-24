@@ -22,7 +22,7 @@ async function office(t, { repo = REPO } = {}) {
   const press = async (who, data) => { tg.press(tg.person(who, 'x'), data); await tg.settled(); await new Promise((r) => setTimeout(r, 80)); return last(who); }, pull = (n) => ({ number: 7, state: 'open', merged_at: null, draft: false, title: 'x', body: 'It works.', head: { ref: `card-${n}-x`, sha: A }, base: { ref: 'main', repo: { default_branch: 'main' } }, user: { login: 'rob-hub' } });
   const card = (title, who = dylan) => projects.view(who)[0].cards.find((c) => c.title === title), take = (cid) => { projects.changeCard(rob, cid, { action: 'take', agent: 'Pam' }); jobs.answer(pc.id, jobs.next(pc.id).id, 'given'); return store.sql('SELECT * FROM plan WHERE card_id = ?').get(cid); };
   const look = async () => { await new Promise((r) => setTimeout(r, 5)); await pulls.look(); await new Promise((r) => setTimeout(r, 60)); return jobs.next(pc.id); }, say = async (who, text) => { tg.write(tg.person(who, 'x'), text); await tg.settled(); await new Promise((r) => setTimeout(r, 80)); };
-  return { g, tg, hub, store, projects, jobs, pulls, pc, dylan, rob, tess, id, add, texts, last, buttons, press, pull, card, take, look, say };
+  return { beat, g, tg, hub, store, projects, jobs, pulls, pc, dylan, rob, tess, id, add, texts, last, buttons, press, pull, card, take, look, say };
 }
 
 test('a friend decides about their own card. Nobody else hears about it', async (t) => {
@@ -45,14 +45,26 @@ test('an agent that says it is done with nothing on GitHub: its owner says if th
   await o.press(30, `finish:card:${one}`); assert.equal(o.card('Try it out').state, 'doing', 'only for whoever has it'); o.g.list = [o.pull(1)]; await o.press(20, `finish:card:${one}`); assert.equal(o.card('Try it out').state, 'doing', 'there is work after all'); o.g.list = []; await o.press(20, `finish:card:${one}`); assert.equal(o.card('Try it out').state, 'done');
 });
 
-test('a card that can start now goes to whoever wrote it, with one button', async (t) => {
-  const o = await office(t, { repo: null }), one = o.add(o.dylan, 'One'), two = o.add(o.rob, 'Two', 'After: 1.'); o.jobs.freeCards(); const had = (await o.texts(20)).length; const now = o.store.now; o.store.now = () => now() + 60_000;
-  o.projects.changeCard(o.dylan, one, { action: 'take' }); await o.jobs.finish(o.dylan, one); o.jobs.freeCards(); o.jobs.freeCards(); const all = (await o.texts(20)).slice(had); assert.equal(all.length, 1); assert.match(all[0].text, /^"Two" in Trip can start now, because "One" is finished\. Nobody has it yet\.$/); assert.equal(all[0].reply_markup.inline_keyboard[0][0].text, 'Give it to Pam');
-  await o.press(20, `take:card:${two}`); assert.deepEqual([o.card('Two').state, o.card('Two').owner], ['doing', 'Rob']); assert.equal(o.jobs.next(o.pc.id).title, 'Two'); await o.press(30, `take:card:${two}`); assert.equal(o.card('Two').owner, 'Rob');
+test('free cards are offered to people with room, in one message, and whoever did the most comes last', async (t) => {
+  const o = await office(t, { repo: null }), real = o.store.now; let ahead = 0; o.store.now = () => real() + ahead; const later = (minutes) => { ahead += minutes * 60_000; o.beat(); o.jobs.offerCards(); o.jobs.offerCards(); }, had = {}, fresh = async (who) => { const all = (await o.texts(who)).filter((m) => /you can take/.test(m.text)), out = all.slice(had[who] ?? 0); had[who] = all.length; return out; };
+  const one = o.add(o.dylan, 'One'), two = o.add(o.dylan, 'Two'), three = o.add(o.dylan, 'Three', 'After: 1.'); later(0); assert.deepEqual([(await fresh(20)).length, (await fresh(30)).length], [0, 0], 'more may be on their way');
+  later(3); const [m, ...more] = await fresh(20); assert.equal(more.length, 0); assert.equal(m.text, 'There are 2 cards you can take in Trip:\n\n1. One\n2. Two\n\nStart at the top if you can. Other cards wait for that one.\n\nTap one and Pam gets it. You see a plan here first, and nothing is built before your OK.'); assert.deepEqual(o.buttons(m), [`take:card:${one}`, `take:card:${two}`]);
+  assert.match((await fresh(30))[0].text, /Tap one to take it\.$/); assert.equal((await fresh(10)).length, 0, 'Dylan just wrote them');
+  await o.press(20, `take:card:${one}`); assert.deepEqual([o.card('One').owner, o.jobs.next(o.pc.id).title], ['Rob', 'One']); await o.press(30, `take:card:${one}`); assert.equal(o.card('One').owner, 'Rob'); later(3); assert.equal((await fresh(20)).length, 0, 'Rob has one now');
+  await o.jobs.finish(o.rob, one); later(3); assert.deepEqual((await fresh(30)).map(o.buttons), [[`take:card:${two}`, `take:card:${three}`]], 'Three waited for One'); assert.deepEqual((await fresh(10)).map(o.buttons), [[`take:card:${three}`]].map(() => [`take:card:${two}`, `take:card:${three}`]));
+  assert.equal((await fresh(20)).length, 0, 'Rob did the most'); later(24 * 60); assert.deepEqual((await fresh(20)).map(o.buttons), [[`take:card:${two}`, `take:card:${three}`]], 'a day later it is still free'); assert.equal((await fresh(30)).length, 0, 'and nobody hears the same twice');
+});
+
+test('offers leave out who cannot do them, say how to turn jobs on, and make no sound at night', async (t) => {
+  const o = await office(t), one = o.add(o.dylan, 'One'), offers = async (who) => (await o.texts(who)).filter((m) => /you can take/.test(m.text)); o.jobs.wants.set(o.pc.id, 'off');
+  o.store.now = () => Date.UTC(2027, 0, 5, 8); o.store.sql('UPDATE card SET changed = ?').run(Date.UTC(2027, 0, 5, 7)); o.jobs.offerCards(); const [m] = await offers(20);
+  assert.match(m.text, /^There is a card you can take in Trip:\n\n- One\n\nTap it to take it\. Your office program is set not to take jobs[\s\S]+cd ~\nnode office\.mjs jobs on$/); assert.equal(m.disable_notification, true); assert.equal((await offers(30)).length, 0, 'Tess has no computer, and this is work on GitHub');
+  o.store.now = () => Date.UTC(2027, 0, 5, 18); o.add(o.dylan, 'Two'); o.store.sql('UPDATE card SET changed = ? WHERE id <> ?').run(Date.UTC(2027, 0, 5, 17), one); o.jobs.offerCards(); assert.equal((await offers(20)).at(-1).disable_notification, undefined);
+  const secret = o.projects.makeProject(o.dylan, { name: 'Gift', kind: 'research', people: [] }); o.projects.makeCard(o.dylan, secret, { title: 'Hat for Rob' }); o.store.now = () => Date.UTC(2027, 0, 9, 18); o.jobs.offerCards(); for (const who of [20, 30]) assert.ok(!(await offers(who)).some((x) => /Hat/.test(x.text)));
 });
 
 test('/waiting shows what needs you, and only that', async (t) => {
-  const o = await office(t), one = o.add(o.dylan, 'One'), two = o.add(o.dylan, 'Two'); await o.say(30, '/waiting'); assert.match((await o.last(30)).text, /^Nothing is waiting for you\./);
+  const o = await office(t), one = o.add(o.dylan, 'One'), two = o.add(o.dylan, 'Two'); await o.say(30, '/waiting'); assert.match((await o.last(30)).text, /^Nobody has these cards yet, and they can start now:/); assert.deepEqual(o.buttons(await o.last(30)), [`take:card:${one}`, `take:card:${two}`], 'someone with nothing to do sees what is free');
   const plan = o.take(one); o.jobs.word(o.pc, plan.job, 'My plan.'); await o.say(20, '/waiting'); const m = await o.last(20); assert.match(m.text, /^Pam's plan for "One"/); assert.match(o.buttons(m)[0], /^plan:ok-/); await o.say(10, '/waiting'); assert.deepEqual(o.buttons(await o.last(10)), [`take:card:${two}`], 'the lead sees what nobody has');
   await o.press(20, o.buttons(m)[0]); o.jobs.answer(o.pc.id, o.jobs.next(o.pc.id).id, 'given'); await o.say(20, '/waiting'); assert.match((await o.last(20)).text, /^Nothing is waiting for you\.\n\nYour cards:\n- One: /);
   o.g.list = [o.pull(1)]; const job = await o.look(); o.jobs.answer(o.pc.id, job.id, 'read', "I'd approve it."); await o.say(20, '/waiting'); assert.deepEqual(o.buttons(await o.last(20)), [`merge:${A}:${one}`, `not-yet:card:${one}`]);

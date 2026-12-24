@@ -10,11 +10,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { OFFLINE_AFTER } from './floor.js';
 import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
-import { comesAfter, freedBy } from './next.js';
-import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { comesAfter, freedBy, inOrder } from './next.js';
+import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
 const SLOW = new Set(['read', 'sort']); // jobs that Claude answers with text
+const OFFER_AFTER = 2 * 60_000, OFFER_LATER = 24 * 3600_000; // so ten new cards make one message, and whoever did the most gets a day off
 const READ_WITHIN = 200_000; // longer than the office program lets Claude take
 const ANSWERS = new Set(['yes', 'off', 'auto']);
 const WENT_WRONG = { off: 'off', auto: 'auto', closed: 'closed', 'no-agent': 'agent', gone: 'gone' };
@@ -287,19 +288,43 @@ export class Jobs {
       });
     }
   }
-
-  /** A card nobody has yet can start, because the cards it waited for are finished. Whoever wrote it can hand it to their agent with one tap. */
-  freeCards() {
-    for (const c of this.store.sql("SELECT c.*, p.name AS project, p.lead_id FROM card c JOIN project p ON p.id = c.project_id WHERE p.closed IS NULL AND c.state = 'todo'").all()) {
-      if (!comesAfter(c.note).length) continue;
-      const first = freedBy(c, this.store.sql('SELECT * FROM card WHERE project_id = ?').all(c.project_id), (x) => this.pulls?.on(c.project_id, x)), last = first && Math.max(...first.map((x) => x.changed)), key = `free:${c.id}`;
-      if (!first || last <= c.changed || this.store.setting(key) === String(last)) continue;
-      this.store.setSetting(key, String(last));
-      const isIn = (id) => this.projects.people(c.project_id).some((m) => m.id === id), to = this.store.member(isIn(c.made_by) ? c.made_by : c.lead_id);
-      if (to?.telegram_id) this.tell(to, freeText({ ...c, first }), [this.takeButton(to, c)]);
+  /** Cards that nobody has and that can start now, in the order to take them. `since` is when that became true. */
+  free() {
+    return this.store.sql('SELECT * FROM project WHERE closed IS NULL ORDER BY id').all().filter((p) => p.id !== this.projects.shelfId()).flatMap((p) => {
+      const cards = this.store.sql('SELECT * FROM card WHERE project_id = ? ORDER BY number').all(p.id), on = (x) => this.pulls?.on(p.id, x);
+      return inOrder(cards, on).filter((c) => c.state === 'todo').flatMap((c) => {
+        const first = comesAfter(c.note).length ? freedBy(c, cards, on) : [];
+        return first ? [{ ...c, project: p.name, repo: p.repo, lead_id: p.lead_id, since: Math.max(c.changed, ...first.map((x) => x.changed)) }] : [];
+      });
+    });
+  }
+  /**
+   * Offers those cards to the people in the project, so nobody has to go and look at the Board, and the work doesn't all land on one person.
+   *   - Only to people who have room: nobody with a card in Doing.
+   *   - Whoever took the most in that project hears a day later, if the card is still free, or when everybody else is busy.
+   *   - One message for all of them. The next one comes when there's a new card, or when they've finished one of theirs.
+   */
+  offerCards() {
+    const now = this.store.now(), free = this.free(), held = this.store.sql("SELECT project_id, owner_id, state, count(*) AS n FROM card WHERE owner_id IS NOT NULL AND state <> 'todo' GROUP BY project_id, owner_id, state").all();
+    if (!free.length) return;
+    const count = (which) => held.filter(which).reduce((n, h) => n + h.n, 0), busy = (id) => count((h) => h.owner_id === id && h.state === 'doing') > 0, took = (id, project) => count((h) => h.owner_id === id && h.project_id === project);
+    const able = (m, c) => m?.telegram_id && (!watched(c.repo) || this.store.computerOf(m.id)); // work on GitHub needs an agent
+    for (const me of this.store.members()) {
+      if (busy(me.id)) continue;
+      const can = free.filter((c) => {
+        const people = this.projects.people(c.project_id).map((m) => this.store.member(m.id)), others = people.filter((m) => m.id !== me.id && able(m, c));
+        if (!able(me, c) || !people.some((m) => m.id === me.id)) return false;
+        const most = others.length > 0 && others.every((m) => took(m.id, c.project_id) < took(me.id, c.project_id));
+        return !most || now - c.since >= OFFER_LATER || others.every((m) => busy(m.id));
+      });
+      const key = `offered:${me.id}`, last = JSON.parse(this.store.setting(key) ?? '{"cards":[],"finished":0}'), finished = count((h) => h.owner_id === me.id && h.state !== 'doing');
+      const known = (c) => last.cards.includes(c.id) || (c.made_by === me.id && !comesAfter(c.note).length && now - c.since < OFFER_LATER); // they just wrote it themselves
+      if (!can.length || (can.every(known) && finished <= last.finished) || can.some((c) => now - c.since < OFFER_AFTER)) continue;
+      this.store.setSetting(key, JSON.stringify({ cards: [...new Set([...last.cards, ...can.map((c) => c.id)])].slice(-300), finished }));
+      const { computer, now: live } = this.live(me), hour = new Date(now).getUTCHours();
+      this.tell(me, offerText({ cards: can, agent: this.bossOf(me), away: Boolean(computer) && !live, off: this.wants.get(computer?.id) === 'off' }), can.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`]), { quiet: hour >= 6 && hour < 14 }); // no sound at night in the US
     }
   }
-  takeButton(me, c) { const agent = this.bossOf(me); return [agent ? `Give it to ${agent}` : 'Take it', `take:card:${c.id}`]; }
   /** An agent says its card is done, but nothing came to GitHub. For some cards that's right, and only their owner can tell. */
   saidDone() {
     const now = this.store.now();
@@ -336,8 +361,9 @@ export class Jobs {
         else if (yours ? self === 'theirs' : false) need.merge.push(c);
         else if (!yours && !self) need.check.push({ ...c, owner: this.projects.nameOf(c.owner_id) });
       } else if (c.state === 'done' && on === 'open' && this.mergerOf(p, c) === me.id) need.merge.push(c);
-      else if (c.state === 'todo' && (c.made_by === me.id || p.lead_id === me.id) && (!comesAfter(c.note).length || freedBy(c, cards.filter((x) => x.project_id === c.project_id), (x) => this.pulls?.on(c.project_id, x)))) need.take.push(c);
     }
+    const room = !cards.some((c) => c.owner_id === me.id && c.state === 'doing') && Object.values(need).every((x) => !x.length), mine = new Set(cards.map((c) => c.project_id));
+    need.take = this.free().filter((c) => mine.has(c.project_id) && (room || c.made_by === me.id || c.lead_id === me.id));
     return need;
   }
   /** The same as messages, each with its buttons. */
@@ -351,7 +377,7 @@ export class Jobs {
     for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done, and there's nothing on GitHub for it.`, this.doneButtons(c)]);
     for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
     for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
-    if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c) => `- ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, need.take.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`])]);
+    if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c, n) => `${need.take.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, need.take.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`])]);
     return out;
   }
 

@@ -20,7 +20,7 @@ const IDEA = { command: 'idea', description: 'Suggest something: /idea and your 
 const HELP = { command: 'help', description: 'What I can do' };
 const MEMBER_COMMANDS = [
   STATUS,
-  { command: 'waiting', description: 'What is waiting for you, with buttons' },
+  { command: 'waiting', description: 'What is waiting for you, and cards you can take' },
   { command: 'board', description: 'Cards in a project: /board Trip page' },
   { command: 'floor', description: 'Get a link to the live floor' },
   { command: 'ideas', description: 'Ask the group for ideas for a project you lead' },
@@ -60,9 +60,9 @@ export class Bot {
   inviteLink(code) { return `https://t.me/${this.username}?start=${code}`; }
 
   /** `content` is plain text, or { text, entities } when parts of it are commands to copy. */
-  dress(content, buttons, { stacked = false } = {}) {
+  dress(content, buttons, { stacked = false, quiet = false } = {}) {
     return {
-      ...(typeof content === 'string' ? { text: content } : content), link_preview_options: { is_disabled: true },
+      ...(typeof content === 'string' ? { text: content } : content), link_preview_options: { is_disabled: true }, ...(quiet ? { disable_notification: true } : {}),
       ...(buttons ? { reply_markup: { inline_keyboard: ((all) => (stacked ? all.map((b) => [b]) : [all]))(buttons.map(([label, data]) => ({ text: label, callback_data: data }))) } } : {}),
     };
   }
