@@ -2,13 +2,15 @@
 //   - Members are known by their Telegram ID number, never by username.
 //   - Anyone else gets no answer at all, unless they arrive with a fresh invite or ask to join from the office's group.
 //   - Nobody gets in until the person who runs the office says yes.
-//   - In the office's group, anyone can reply to a question for ideas. That's the one thing strangers there can do besides asking to join.
+//   - In the office's group, anyone can reply to the bot with an idea. That's the one thing strangers there can do besides asking to join.
 //   - It works in private chats with members and in one group. It leaves any other group.
 import { createHash } from 'node:crypto';
 import { OfficeError, WINGS, cleanName } from './store.js';
 import { boardText } from './projects.js';
-import { NEWS, newsMessage } from './news.js';
+import { NEWS, newsMessage, outdatedMessage } from './news.js';
 import { LOOKING } from './ideas.js';
+import { olderThan } from './jobs.js';
+import { VERSION } from '../link/office.mjs';
 import { COMPUTERS, askWhatText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
 
 const WORDS = { working: 'working', idle: 'idle', stuck: 'stuck', asleep: 'asleep', unknown: 'here' };
@@ -50,8 +52,8 @@ export function statusText(floor) {
 }
 
 export class Bot {
-  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, ideas = null, news = NEWS, log = () => {} }) {
-    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, ideas, news, log });
+  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, ideas = null, news = NEWS, program = VERSION, log = () => {} }) {
+    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, ideas, news, program, log });
   }
 
   groupId() { const id = this.store.setting('telegram_group'); return id === null ? null : Number(id); }
@@ -79,6 +81,26 @@ export class Bot {
     if (!told.length && !missed.length) return; // nobody else is in yet, and new people start up to date
     const lead = `${told.length ? `I sent this to ${told.join(', ')}.` : 'I tried to send this out.'}${missed.length ? ` I couldn't reach ${missed.join(', ')}.` : ''}\n\n`;
     for (const m of people.filter((x) => x.role === 'admin')) await this.trySay(m.telegram_id, newsMessage(fresh, this.publicUrl, lead));
+  }
+
+  /**
+   * Everyone whose office program is older than the one the office offers gets the steps to update it, and what they get for it.
+   * Once for each new version, and once more after three days, in the daytime. Whoever runs the office sees who got them.
+   */
+  async tellOutdated() {
+    const now = this.store.now(), told = [], missed = [];
+    for (const m of this.store.members()) {
+      const has = this.store.computerOf(m.id)?.link_version, key = `update:${m.id}`, [version, times, at] = (this.store.setting(key) ?? '').split(' ');
+      if (!m.telegram_id || !/^\d+\.\d+\.\d+$/.test(has ?? '') || !olderThan(has, this.program)) continue;
+      const again = version === this.program;
+      if (again && (Number(times) > 1 || now - Number(at) < 3 * 24 * 3600_000 || new Date(now).getUTCHours() < 15)) continue;
+      this.store.setSetting(key, `${this.program} ${again ? 2 : 1} ${now}`); // first, so a restart half way can't send it twice
+      const sent = await this.trySay(m.telegram_id, outdatedMessage({ has, newest: this.program, url: this.publicUrl, again }));
+      if (m.role !== 'admin') (sent ? told : missed).push(m.name);
+    }
+    if (!told.length && !missed.length) return;
+    const text = [told.length && `I sent the steps to update the office program to ${told.join(', ')}.`, missed.length && `I couldn't reach ${missed.join(', ')} about updating the office program.`].filter(Boolean).join(' ');
+    for (const m of this.store.admins()) if (m.telegram_id) await this.trySay(m.telegram_id, text);
   }
 
   /** The command menu is set per member, so strangers who open the bot see none. */
@@ -127,8 +149,12 @@ export class Bot {
       this.store.setSetting('telegram_group', moved[1]);
       return this.setMenus();
     }
-    const forIdeas = this.ideas && from && !from.is_bot && chat.id === this.groupId() && message.reply_to_message ? this.ideas.about(chat.id, message.reply_to_message.message_id) : null;
+    const to = this.ideas && from && !from.is_bot && chat.id === this.groupId() ? message.reply_to_message : null, forIdeas = to ? this.ideas.about(chat.id, to.message_id) : null;
     if (forIdeas && !text?.startsWith('/')) return this.onIdea(message, forIdeas, text ?? message.caption ?? '');
+    if (to && this.isMe(to.from) && !text?.startsWith('/')) { // an answer to anything else I said in the group
+      const words = text ?? message.caption ?? '', named = this.isNamedIn(words);
+      if (!named || this.store.memberByTelegram(from.id)) return this.onIdea(message, this.projects.shelf(), named ? words.replace(new RegExp(`@${this.username}\\b`, 'gi'), ' ') : words, 'reply', to.text ?? to.caption);
+    }
     if (!text || !from || from.is_bot) return;
     const isPrivate = chat.type === 'private';
     if (!isPrivate && chat.id !== this.groupId()) return;
@@ -137,7 +163,7 @@ export class Bot {
     if (match?.[2] && match[2].toLowerCase() !== this.username?.toLowerCase()) return; // meant for another bot
     if (isPrivate && command === 'start') return this.onStart(from, words);
 
-    if (!isPrivate && command === 'idea') { const p = forIdeas ?? this.ideas?.newest(); if (p) return this.onIdea(message, p, words); }
+    if (!isPrivate && command === 'idea') { const p = forIdeas ?? this.ideas?.newest(); if (p) return this.onIdea(message, p, words, 'command'); }
     if (!isPrivate && (['join', 'setup', 'code', 'start'].includes(command) || (!match && this.isNamedIn(text)))) return this.say(chat.id, JOIN_TEXT, JOIN_BUTTON);
     const member = this.store.memberByTelegram(from.id);
     if (!member) { // strangers get silence, unless they came from the group and are picking a name
@@ -146,7 +172,7 @@ export class Bot {
     }
     if (!isPrivate) {
       if (command === 'status') await this.say(chat.id, statusText(this.floor.snapshot()));
-      else if (command === 'help') await this.say(chat.id, 'Here I answer /status and /join, and I take your ideas with /idea. For everything else, message me privately.');
+      else if (command === 'help') await this.say(chat.id, 'Here I answer /status and /join. Got an idea? Reply to any of my messages with it. For everything else, message me privately.');
       else if (['invite', 'remove', 'floor', 'board', 'name', 'tailscale', 'ideas'].includes(command)) await this.say(chat.id, 'Send me that in our private chat, so nobody else sees the answer.');
       return;
     }
@@ -186,17 +212,19 @@ export class Bot {
     return this.say(chatId, `Nothing is waiting for you.${others.length ? `\n\nYour cards:\n${others.join('\n')}` : ''}`);
   }
   /** Somebody in the group has an idea. The answer is a mark on their message, and words only if something is wrong. */
-  async onIdea({ chat, from, message_id }, p, text) {
+  /** `how` is 'asked', 'command', or 'reply' for an answer to something that wasn't a question for ideas. Those are mostly chat, so the bot says nothing back unless it has to. */
+  async onIdea({ chat, from, message_id }, p, text, how = 'asked', post = null) {
     const answer = (words) => this.telegram('sendMessage', { chat_id: chat.id, text: words, reply_parameters: { message_id, allow_sending_without_reply: true } }).catch((error) => this.log(error.message));
-    if (!text.trim()) return answer('Write your idea after it, like this: /idea and then what you\'d like.');
-    const { id, why } = this.ideas.take(p, { member: this.store.memberByTelegram(from.id), from, text, chatId: chat.id, messageId: message_id });
-    if (why) return answer(why);
-    if (!await this.mark(chat.id, message_id, LOOKING)) await answer("Thanks. I'll find the right project for it.");
+    const quiet = how === 'reply';
+    if (!text.trim()) return quiet ? undefined : answer('Write your idea after it, like this: /idea and then what you\'d like.');
+    const { id, why } = this.ideas.take(p, { member: this.store.memberByTelegram(from.id), from, text, chatId: chat.id, messageId: message_id, how, post });
+    if (why) return quiet && text.length <= 500 ? undefined : answer(why);
+    if (!await this.mark(chat.id, message_id, LOOKING) && !quiet) await answer("Thanks. I'll find the right project for it.");
     this.ideas.sort(id); // after the mark, so the one for the Board can't be overtaken by it
   }
-  /** Puts a mark on a message. Some groups don't allow that, and then it answers false. */
+  /** Puts a mark on a message, or takes it away with null. Some groups don't allow that, and then it answers false. */
   async mark(chatId, messageId, emoji) {
-    try { await this.telegram('setMessageReaction', { chat_id: chatId, message_id: messageId, reaction: [{ type: 'emoji', emoji }] }); return true; } catch (error) { this.log(error.message); return false; }
+    try { await this.telegram('setMessageReaction', { chat_id: chatId, message_id: messageId, reaction: emoji ? [{ type: 'emoji', emoji }] : [] }); return true; } catch (error) { this.log(error.message); return false; }
   }
   /** Whoever leads a project asks the group. Everyone there sees the project's name, so it always takes a tap. */
   onAskIdeas(chatId, member) {
@@ -226,6 +254,7 @@ export class Bot {
   needsTailscale() { return new URL(this.publicUrl).hostname.endsWith('.ts.net'); }
 
   host() { return this.store.admins()[0]?.name ?? 'whoever runs the office'; }
+  isMe(from) { return Boolean(this.username) && from?.is_bot === true && from.username?.toLowerCase() === this.username.toLowerCase(); }
   isNamedIn(text) { return Boolean(this.username) && text.toLowerCase().split(/[^a-z0-9_@]+/).includes(`@${this.username.toLowerCase()}`); }
 
   missingTailscale() { return this.needsTailscale() && !this.store.setting('tailscale_invite'); }

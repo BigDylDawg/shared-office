@@ -81,7 +81,7 @@ Then each friend does this themselves:
 
 They can change their name later with `/name Riley`. For someone who isn't in the group, send the bot `/invite Riley` in your private chat and pass on the link. Someone you said no to, or removed, can only come back that way.
 
-When an update adds something your friends will notice, the bot tells everyone in the office, once, and tells you who got it. The messages are in `hub/news.js`.
+When an update adds something your friends will notice, the bot tells everyone in the office, once, and tells you who got it. The messages are in `hub/news.js`. Whoever has an older office program than the one the hub offers also gets the steps to update it, with what they get for it, and one reminder after three days.
 
 To take away someone's access, send `/remove Riley`. Their Telegram access and their computer's key stop together. Then stop sharing the server with them in Tailscale, delete the old invite link there, and save a new one with `/tailscale`.
 

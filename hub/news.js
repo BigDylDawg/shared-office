@@ -3,6 +3,7 @@
 //
 // To add news: put a new entry at the end with the next number. Keep it to things people will notice.
 // An entry can also have `then`: text, and UPDATE for the commands that update the office program.
+import { olderThan } from './jobs.js';
 import { message, update } from './setup.js';
 
 const UPDATE = Symbol('update');
@@ -89,7 +90,23 @@ export const NEWS = [
     'The Board shows how many cards are open in each project, and opens on the newest one. A card in the wrong place can be moved.',
     "There's nothing to install or update for this.",
   ] },
+  { id: 15, items: [
+    'To change something or suggest something, reply to any of my messages in the group. It finds its way to the right project, and Claude leaves out what is just chat.',
+    'When your office program is too old for something new, I send you the steps to update it here.',
+  ] },
 ];
+
+/** What each version of the office program added, for people who have an older one. Only what they'll notice. */
+export const PROGRAM = [
+  { version: '0.5.0', text: "Your agent's plans come to this chat, and your OK here starts the work. You don't have to open the app." },
+  { version: '0.7.0', text: "Your office manager's own questions can come to this chat too, with the choices as buttons. Only you see them." },
+  { version: '0.8.0', text: 'When you ask the group for ideas with /ideas, Claude on your computer finds the right project for each one.' },
+];
+/** For someone whose office program is older than the newest one. */
+export function outdatedMessage({ has, newest, url, again = false }) {
+  const gets = PROGRAM.filter((p) => olderThan(has, p.version)).map((p) => `- ${p.text}`);
+  return message(`${again ? 'Your office program is still an old one' : 'There is a newer office program for your computer'}. You have ${has}, and the newest is ${newest}.${gets.length ? ` With it:\n\n${gets.join('\n')}` : ''}\n\nPress Ctrl+C in every window where it runs, then paste this in one of them. If it asks a question, yes turns the new part on:\n`, update(url), again ? "\nI won't remind you about this one again." : '');
+}
 
 /** A message ready to send. `lead` goes in front of it. */
 export function newsMessage(entries, url = '', lead = '') {

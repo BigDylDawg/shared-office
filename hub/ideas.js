@@ -1,6 +1,7 @@
-// Ideas from the group. Whoever leads a project can ask the group what they'd like in it, and anyone there can answer by replying.
+// Ideas from the group. Anyone there can reply to any message from the bot. Whoever leads a project can also ask the group what they'd like in it.
 //   - Claude Code on the computer of whoever asked decides which project an idea belongs in, with no tools. It can also say it's something new.
 //     If it can't, that person gets the choice as buttons.
+//   - Most replies are just chat. Claude leaves those out, and nothing of them is kept.
 //   - Then an idea from someone in that project goes on its Board at once. They could have put it there themselves.
 //   - From anyone else, it goes to that project's lead first, with a button. A card's text can end up with someone's agent, so a person looks at it before.
 //   - Something new goes on a board of its own, "New projects", until somebody makes it a project.
@@ -10,6 +11,9 @@ import { ideaButtons, ideaText, onBoardText, whereText } from './setup.js';
 
 const LONGEST = 500, WAITING_EACH = 5, WAITING_MEMBER = 20, WAITING_ALL = 50; // so one person can't bury the lead in them
 const TRIES = 2, MOST = 12; // how often Claude is asked about one idea, and how many projects it picks from
+const QUIET_FOR = 12 * 3600_000; // how long a reply waits for Claude before a person is asked. Most are just chat, so nobody should have to look at each one
+/** One more choice for Claude, next to the projects. It looks like a project, so office programs from before this know what to do with it. */
+const CHAT = { name: 'Just chat, not an idea', kind: 'research', cards: ['Pick this only if there is nothing in it to build, change or fix', 'thanks, cheers, laughing, swearing', 'questions about how something works', 'talk between friends', 'complaints that name no problem to fix'] };
 export const ON_BOARD = '👍', LOOKING = '👀';
 
 /** A card's title and details from what somebody wrote. Nothing they wrote is lost: a long idea is in the details in full. */
@@ -28,6 +32,12 @@ export function placeFrom(text, projectIds) {
   if (number) return projectIds[number - 1] ? { projectId: projectIds[number - 1], why } : null;
   const name = fresh && cleanName(fresh[1], 40);
   return name ? { projectId: null, name, kind: fresh[2].toLowerCase() === 'code' ? 'code' : 'research', why } : null;
+}
+
+/** What Claude gets to read: the idea, and the start of the message it answers. Office programs pass on 500 characters in all, and the idea goes first. */
+function wordsFor({ text, post }) {
+  const room = Math.min(200, LONGEST - text.length - 80);
+  return post && room >= 40 ? `${text} (They wrote this as a reply to the bot of their shared office, which said: "${cleanText(post, room)}")` : text;
 }
 
 export class Ideas {
@@ -50,14 +60,14 @@ export class Ideas {
   newest() { const id = this.store.setting('ideas_newest'); return id === null ? null : this.row(Number(id)); }
 
   /** Somebody's idea. Answers with its { id }, or { why } when it can't be taken. */
-  take(p, { member, from, text, chatId = null, messageId = null }) {
+  take(p, { member, from, text, chatId = null, messageId = null, how = 'asked', post = null }) {
     const said = cleanText(text, LONGEST + 1);
     if (!/[\p{L}\p{N}]/u.test(said)) return { why: 'I need a few words. Try again?' };
     if (said.length > LONGEST) return { why: `That's a bit long for me. Can you say it in ${LONGEST} characters or fewer?` };
     const count = (where, ...values) => this.store.sql(`SELECT count(*) AS n FROM idea WHERE state = 'new' AND ${where}`).get(...values).n;
     if (count('telegram_id = ?', from.id) >= (member ? WAITING_MEMBER : WAITING_EACH) || count('1 = 1') >= WAITING_ALL) return { why: `${this.projects.nameOf(p.lead_id)} has plenty to look at already. Try again a bit later.` };
     const name = member?.name ?? (cleanName([from.first_name, from.last_name].filter(Boolean).join(' '), 60) || 'someone in the group');
-    const { lastInsertRowid } = this.store.sql("INSERT INTO idea (project_id, telegram_id, name, text, chat_id, message_id, added, step) VALUES (?, ?, ?, ?, ?, ?, ?, 'sort')").run(p.id, from.id, name, said, chatId, messageId, this.store.now());
+    const { lastInsertRowid } = this.store.sql("INSERT INTO idea (project_id, telegram_id, name, text, chat_id, message_id, added, step, how, post) VALUES (?, ?, ?, ?, ?, ?, ?, 'sort', ?, ?)").run(p.id, from.id, name, said, chatId, messageId, this.store.now(), how, post && cleanText(post, 200));
     return { id: Number(lastInsertRowid) };
   }
 
@@ -77,16 +87,23 @@ export class Ideas {
     if (by && tries < TRIES) {
       if (this.jobs.sorting(by)) return; // one at a time. The next look picks it up
       this.tries.set(id, tries + 1);
-      const options = this.options(by, i), cards = (p) => this.store.sql('SELECT title FROM card WHERE project_id = ? ORDER BY id DESC LIMIT 8').all(p.id).map((c) => c.title);
-      return void this.jobs.sort(by, id, { idea: i.text, asked: this.isShelf(i.project_id) ? null : i.project, projects: options.map((p) => ({ name: p.name, kind: p.kind, cards: cards(p) })) }, (answer) => {
-        const place = answer && placeFrom(answer, options.map((p) => p.id));
-        if (place) this.place(id, place); else if (tries + 1 >= TRIES) this.sort(id); // otherwise the next look tries again
+      const chat = i.how !== 'command', options = this.options(by, i).slice(0, chat ? MOST - 1 : MOST), cards = (p) => this.store.sql('SELECT title FROM card WHERE project_id = ? ORDER BY id DESC LIMIT 8').all(p.id).map((c) => c.title);
+      return void this.jobs.sort(by, id, { idea: wordsFor(i), asked: this.isShelf(i.project_id) ? null : i.project, projects: [...options.map((p) => ({ name: p.name, kind: p.kind, cards: cards(p) })), ...(chat ? [CHAT] : [])] }, (answer) => {
+        const place = answer && placeFrom(answer, [...options.map((p) => p.id), ...(chat ? ['chat'] : [])]);
+        if (place?.projectId === 'chat') this.drop(id); else if (place) this.place(id, place); else if (tries + 1 >= TRIES) this.sort(id); // otherwise the next look tries again
       });
     }
-    if (i.step !== 'sort') return;
+    if (i.step !== 'sort' || (i.how === 'reply' && tries < TRIES && this.store.now() - i.added < QUIET_FOR)) return;
     this.store.sql("UPDATE idea SET step = 'where' WHERE id = ?").run(id);
     const lead = this.store.member(i.lead_id);
     if (lead) this.tell(lead, ...this.ask({ ...i, step: 'where' }, lead, true));
+  }
+  /** It was just chat. The mark goes away, and so does what they wrote. */
+  drop(id) {
+    const i = this.open(id);
+    if (!i || i.step === 'lead') return;
+    this.store.sql("UPDATE idea SET state = 'no', text = '', name = '', post = NULL, telegram_id = 0 WHERE id = ?").run(id);
+    if (i.message_id) this.mark(i.chat_id, i.message_id, null);
   }
   /** Looks again at every idea that has no place yet, for when a computer comes back. */
   look() { for (const { id } of this.store.sql("SELECT id FROM idea WHERE state = 'new' AND step IN ('sort', 'where') ORDER BY id").all()) this.sort(id); }

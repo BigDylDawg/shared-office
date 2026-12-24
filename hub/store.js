@@ -104,6 +104,8 @@ export class Store {
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('plan') WHERE name = 'answered'").get()) this.db.exec('ALTER TABLE plan ADD COLUMN answered INTEGER NOT NULL DEFAULT 0; UPDATE plan SET answered = ok');
     // Where an idea is on its way to the Board, what Claude called it and why it put it there. Added a day later than the table.
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'step'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN step TEXT NOT NULL DEFAULT 'lead'; ALTER TABLE idea ADD COLUMN title TEXT; ALTER TABLE idea ADD COLUMN kind TEXT; ALTER TABLE idea ADD COLUMN why TEXT; ALTER TABLE idea ADD COLUMN card_id INTEGER");
+    // How it came in ('command' for /idea, 'asked' for an answer to a question for ideas, 'reply' for one to anything else the bot said), and what that message said.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'how'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN how TEXT NOT NULL DEFAULT 'asked'; ALTER TABLE idea ADD COLUMN post TEXT");
     this.statements = new Map();
   }
 

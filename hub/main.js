@@ -60,7 +60,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
   pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
   const freeing = setInterval(() => { try { jobs.freed(); jobs.freeCards(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
-  const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } }, 10 * 60_000); reminders.unref();
+  const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();
   const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m) => bot?.sayToGroup(`${m.name}'s wing is open.`), onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
   try {
     await new Promise((done, failed) => { web.server.once('error', failed); web.server.listen(settings.port, settings.host, done); });
@@ -118,6 +118,7 @@ export async function startHub(settings, { log = console.log } = {}) {
       store.setSetting('telegram_username', me.username);
       bot = new Bot({ store, floor, projects, jobs, pulls, ideas, telegram, publicUrl: settings.publicUrl, floorLink: web.floorLink, username: me.username, log });
       await bot.sendNews(); // before anyone new can join, so they don't get old news
+      await bot.tellOutdated();
       log(`The bot is listening as @${me.username}`);
       await bot.setMenus();
       pulls.start();
