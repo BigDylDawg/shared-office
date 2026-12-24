@@ -110,6 +110,13 @@ test('work marked ready on GitHub moves the card, once its owner has said which 
   status = 403; await pulls.look(); const c = calls.length; await pulls.look(); assert.equal(calls.length, c, 'told to slow down'); now += 21 * 60_000; status = 404; await pulls.look(); await pulls.look(); assert.equal(calls.length, c + 1);
 });
 
+test('of two programs that both take jobs, only the newest counts, and their owner hears it once', async (t) => {
+  const o = await office(t), { c } = o.computer(o.dylan, 'yes'), heard = (v) => o.jobs.heard(c, 'yes', true, true, v), told = async () => { await o.tg.settled(); return o.tg.said(10).filter((s) => s.startsWith('Two office programs')); };
+  assert.equal(heard('0.5.0'), true); assert.equal(heard('0.10.0'), true, 'ten is newer than nine and five'); for (let i = 0; i < 3; i++) { assert.equal(heard('0.5.0'), false); assert.equal(heard('0.9.9'), false); assert.equal(heard('0.10.0'), true); }
+  const all = await told(); assert.match(all[0], /0\.5\.0 and 0\.10\.0\. I only listen to the newest one/); assert.equal(all.length, 1);
+  const now = o.store.now; o.store.now = () => now() + 11_000; assert.equal(heard('0.5.0'), true, 'when the new one is closed, the old one counts again'); o.store.now = now;
+});
+
 test('an old office program left running beside a new one is ignored', async (t) => {
   const o = await office(t), pc = o.computer(o.dylan, 'yes'); assert.equal(o.jobs.heard(pc.c, undefined), false); assert.equal(o.jobs.blocked(o.dylan, 'Michael'), null);
   o.projects.changeCard(o.dylan, o.cards[0], { action: 'take', agent: 'Michael' }); assert.equal(o.jobs.heard(pc.c, undefined), false); assert.equal(pc.take().title, 'One');

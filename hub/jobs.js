@@ -11,7 +11,7 @@ import { OFFLINE_AFTER } from './floor.js';
 import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
 import { comesAfter, freedBy } from './next.js';
-import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
 const READ_WITHIN = 200_000; // longer than the office program lets Claude take
@@ -28,6 +28,7 @@ export function nowLine(text) {
   const clean = said.replace(/\S*\\\S*/g, 'a folder').replace(/(^|[\s("'])~?\/[\w.-]+\/\S*/g, '$1a folder').replace(/\S+@\S+\.\w+/g, 'an address').replace(/[\w-]{25,}/g, 'a code').replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
   return clean.length <= 120 ? clean : `${clean.slice(0, 120).replace(/\s+\S*$/, '')}…`;
 }
+const olderThan = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)), at = x.findIndex((n, i) => n !== y[i]); return at >= 0 && x[at] < y[at]; };
 const markOf = (text) => `ok-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
 
 export class Jobs {
@@ -39,6 +40,7 @@ export class Jobs {
     this.merging = new Set(); // cards being merged right now
     this.reads = new Map(); // computer id -> whether Claude Code is there to read a friend's changes. Programs from before 0.4.0 don't say.
     this.wants = new Map(); // computer id -> 'yes', 'off', 'auto' (its app acts without asking), or 'old' (its program can't take jobs)
+    this.versions = new Map(); // computer id -> the newest program heard there, and when
     this.newer = new Map(); // computer id -> when a program that knows about jobs last spoke
     this.doubled = new Set(); // computers already noted as running two
     this.waiting = new Map(); // computer id -> jobs, oldest first
@@ -48,8 +50,20 @@ export class Jobs {
    * What a computer said about jobs in its latest report. Programs from before 0.2.0 say nothing.
    * Someone can start a new one and leave an old one running. Then the new one counts, and this returns false for the old one's reports.
    */
-  heard(computer, answer, reads, plans) {
+  heard(computer, answer, reads, plans, version = null) {
     const now = ANSWERS.has(answer) ? answer : 'old', at = this.store.now();
+    if (now !== 'old' && version) { // two that both take jobs: only the newest counts, or an answer could go to one that doesn't know what to do with it
+      const newest = this.versions.get(computer.id);
+      if (newest && at - newest.at < OFFLINE_AFTER && olderThan(version, newest.version)) {
+        const key = `two-programs:${computer.id}`;
+        if (this.store.setting(key) !== newest.version) { // said once, however many old ones there are
+          this.store.setSetting(key, newest.version); this.log(`${this.projects.nameOf(computer.member_id)}'s computer is running ${version} beside ${newest.version}. The old one is ignored.`);
+          this.tell(this.store.member(computer.member_id), twoProgramsText({ old: version, newest: newest.version }));
+        }
+        return false;
+      }
+      this.versions.set(computer.id, { version, at });
+    }
     if (now !== 'old') this.newer.set(computer.id, at);
     else if (at - (this.newer.get(computer.id) ?? -Infinity) < OFFLINE_AFTER) {
       if (!this.doubled.has(computer.id)) { this.doubled.add(computer.id); this.log(`${this.projects.nameOf(computer.member_id)}'s computer is running two office programs. The old one is ignored.`); }
