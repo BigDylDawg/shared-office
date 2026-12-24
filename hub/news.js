@@ -83,6 +83,12 @@ export const NEWS = [
   { id: 13, items: [
     'You can ask the group for ideas for a project you lead: send me /ideas. People answer by replying to my message, and what they suggest becomes cards on the Board.',
   ] },
+  { id: 14, items: [
+    'When you suggest something in the group, Claude now finds the right project for it. It can also say it\'s something new.',
+    'Ideas for something new are on their own board, "New projects". Everyone in the office sees it. Tap Make it a project on one, and you lead it.',
+    'The Board shows how many cards are open in each project, and opens on the newest one. A card in the wrong place can be moved.',
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** A message ready to send. `lead` goes in front of it. */

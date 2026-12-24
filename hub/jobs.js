@@ -11,9 +11,10 @@ import { OFFLINE_AFTER } from './floor.js';
 import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
 import { comesAfter, freedBy } from './next.js';
-import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, ideaButtons, ideaText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
+const SLOW = new Set(['read', 'sort']); // jobs that Claude answers with text
 const READ_WITHIN = 200_000; // longer than the office program lets Claude take
 const ANSWERS = new Set(['yes', 'off', 'auto']);
 const WENT_WRONG = { off: 'off', auto: 'auto', closed: 'closed', 'no-agent': 'agent', gone: 'gone' };
@@ -39,6 +40,7 @@ export class Jobs {
     this.helped = new Map(); // what an agent is told once -> how often that was tried
     this.merging = new Set(); // cards being merged right now
     this.reads = new Map(); // computer id -> whether Claude Code is there to read a friend's changes. Programs from before 0.4.0 don't say.
+    this.sorts = new Map(); // computer id -> whether Claude Code there can say which project an idea belongs in. Programs from before 0.8.0 don't say.
     this.wants = new Map(); // computer id -> 'yes', 'off', 'auto' (its app acts without asking), or 'old' (its program can't take jobs)
     this.versions = new Map(); // computer id -> the newest program heard there, and when
     this.newer = new Map(); // computer id -> when a program that knows about jobs last spoke
@@ -50,7 +52,7 @@ export class Jobs {
    * What a computer said about jobs in its latest report. Programs from before 0.2.0 say nothing.
    * Someone can start a new one and leave an old one running. Then the new one counts, and this returns false for the old one's reports.
    */
-  heard(computer, answer, reads, plans, version = null) {
+  heard(computer, answer, reads, plans, version = null, sorts = undefined) {
     const now = ANSWERS.has(answer) ? answer : 'old', at = this.store.now();
     if (now !== 'old' && version) { // two that both take jobs: only the newest counts, or an answer could go to one that doesn't know what to do with it
       const newest = this.versions.get(computer.id);
@@ -72,6 +74,7 @@ export class Jobs {
     if (this.wants.get(computer.id) !== now) this.log(`${this.projects.nameOf(computer.member_id)}'s computer takes jobs: ${now}`);
     this.wants.set(computer.id, now);
     this.reads.set(computer.id, typeof reads === 'boolean' ? reads : undefined);
+    this.sorts.set(computer.id, typeof sorts === 'boolean' ? sorts : undefined);
     this.plans.set(computer.id, plans === true); // programs from 0.5.0 bring the agent's plan to the chat
     return true;
   }
@@ -339,7 +342,7 @@ export class Jobs {
   }
   /** The same as messages, each with its buttons. */
   async asks(me) {
-    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => [ideaText(i), ideaButtons(i)])];
+    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me))];
     for (const c of need.merge.slice(0, 5)) {
       const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
@@ -500,6 +503,13 @@ export class Jobs {
     const reads = this.reads.get(computer.id);
     return reads === true ? null : reads === false ? 'noclaude' : 'old';
   }
+  /** The same for deciding which project an idea belongs in. */
+  cantSort(me) { return this.cantRead(me) ?? (this.sorts.get(this.live(me).computer.id) ? null : 'old'); }
+  sorting(me) { return (this.waiting.get(this.live(me).computer?.id) ?? []).some((j) => j.job.kind === 'sort'); }
+  /** Asks Claude on their computer about one idea. `done` gets its answer, or null. Nobody hears about it here. */
+  sort(me, id, about, done) {
+    return this.send(me, { key: `sort:${id}`, agent: 'Claude', pressed: true, why: null, job: { kind: 'sort', ...about }, copy: () => { done(null); return []; }, given: (text) => { done(text); return []; } });
+  }
   setup(me, id, { pressed = false, by = null } = {}) {
     const p = this.projects.project(me, id), about = { by, project: p.name, repo: p.repo }, agent = this.bossOf(me), copy = () => [addedText(about), p.repo ? [this.button(me, 'setup', id)] : undefined];
     if (!pressed || !p.repo) return void this.tell(me, ...copy());
@@ -526,14 +536,14 @@ export class Jobs {
   answer(computerId, id, result, text) {
     if (result === 'reading') { // it has the job, and needs a while
       const j = (this.waiting.get(computerId) ?? []).find((x) => x.id === id);
-      if (!j || j.reading || j.job.kind !== 'read') return;
+      if (!j || j.reading || !SLOW.has(j.job.kind)) return;
       clearTimeout(j.timer);
       Object.assign(j, { reading: true, timer: setTimeout(() => { if (this.drop(computerId, id)) this.tell(j.me, ...j.copy(null)); }, READ_WITHIN) });
       return void j.timer.unref();
     }
     const j = this.drop(computerId, id);
     if (!j) return;
-    const answer = j.job.kind === 'read' ? result === 'read' && cleanLines(text, 1500) : result === 'given';
+    const answer = SLOW.has(j.job.kind) ? result === 'read' && cleanLines(text, 1500) : result === 'given';
     this.tell(j.me, ...(answer ? j.given(answer, j) : j.copy(WENT_WRONG[result] ?? null)));
   }
   /** The card was put back or removed before the computer picked it up. */

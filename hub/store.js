@@ -102,6 +102,8 @@ export class Store {
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('project') WHERE name = 'lead_only'").get()) this.db.exec('ALTER TABLE project ADD COLUMN lead_only INTEGER NOT NULL DEFAULT 0');
     // Whether its owner has answered the newest message about a plan. Added later too.
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('plan') WHERE name = 'answered'").get()) this.db.exec('ALTER TABLE plan ADD COLUMN answered INTEGER NOT NULL DEFAULT 0; UPDATE plan SET answered = ok');
+    // Where an idea is on its way to the Board, what Claude called it and why it put it there. Added a day later than the table.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'step'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN step TEXT NOT NULL DEFAULT 'lead'; ALTER TABLE idea ADD COLUMN title TEXT; ALTER TABLE idea ADD COLUMN kind TEXT; ALTER TABLE idea ADD COLUMN why TEXT; ALTER TABLE idea ADD COLUMN card_id INTEGER");
     this.statements = new Map();
   }
 

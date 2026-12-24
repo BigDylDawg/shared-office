@@ -173,8 +173,13 @@ export const twoProgramsText = ({ old, newest }) => message(`Two office programs
 export const freeText = ({ title, project, first }) => message(`"${title}" in ${project} can start now, because ${first.length > 1 ? 'the cards it waited for are' : `"${first[0].title}" is`} finished. Nobody has it yet.`);
 export const waitingText = (n) => message(`${n === 1 ? 'Something has' : `${n} things have`} been waiting for you for a while.`);
 /** An idea from the group that isn't on the Board yet, for whoever leads the project. */
-export const ideaText = ({ name, project, text }) => message(`${name} has an idea for ${project}:\n\n${text}`);
-export const ideaButtons = ({ id }) => [['Put it on the Board', `idea:yes:${id}`], ['No', `idea:no:${id}`]];
+export const ideaText = ({ name, project, text, title = null, why = null, fresh = false }) => message(`${name} has an idea for ${fresh ? `a new project${title ? `, "${title}"` : ''}` : project}:\n\n${text}${why ? `\n\nWhy Claude put it there: ${why}` : ''}`);
+export const ideaButtons = ({ id }) => [['Put it on the Board', `idea:yes:${id}`], ['Somewhere else', `idea:where:${id}`], ['No', `idea:no:${id}`]];
+/** The same, when nobody has said yet where it belongs. With a `url`, it also says how Claude can do that from now on. */
+export const whereText = ({ name, text, url = null }) => message(`${name} has an idea:\n\n${text}\n\nWhere should it go?`,
+  ...(url ? ['\n\nClaude on your computer can pick this for you from now on. You only do this once. In the window where the office program runs, press Ctrl+C, paste this, and answer yes:\n', update(url)] : []));
+/** For whoever had the idea, if they're in that project. */
+export const onBoardText = ({ title, project, fresh }) => message(`Your idea is on the Board, in ${project}: ${title}${fresh ? '\n\nWant to start it? Then you lead it, and everyone in the office is in it.' : ''}`);
 export const remindText = (cards) => message(`${cards.length === 1 ? 'A card is' : `${cards.length} cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c) => `- ${c.title} (${c.owner ?? 'nobody'}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nTap one to see what it does and say if it looks good. One person checking each card is enough.`);
 export const catchUpText = (many) => `Your office program can now bring your agent's plans here. You have ${many === 1 ? 'a card' : `${many} cards`} from before that. If your agent hasn't started, tap to get the plan. Then you can OK it from here.`;
 

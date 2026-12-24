@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto';
 import { OfficeError, WINGS, cleanName } from './store.js';
 import { boardText } from './projects.js';
 import { NEWS, newsMessage } from './news.js';
-import { ON_BOARD } from './ideas.js';
-import { COMPUTERS, askWhatText, ideaButtons, ideaText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
+import { LOOKING } from './ideas.js';
+import { COMPUTERS, askWhatText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
 
 const WORDS = { working: 'working', idle: 'idle', stuck: 'stuck', asleep: 'asleep', unknown: 'here' };
 const STATUS = { command: 'status', description: 'Who is online, working or stuck' };
@@ -188,12 +188,11 @@ export class Bot {
   /** Somebody in the group has an idea. The answer is a mark on their message, and words only if something is wrong. */
   async onIdea({ chat, from, message_id }, p, text) {
     const answer = (words) => this.telegram('sendMessage', { chat_id: chat.id, text: words, reply_parameters: { message_id, allow_sending_without_reply: true } }).catch((error) => this.log(error.message));
-    if (!text.trim()) return answer(`Write your idea for ${p.name} after it, like this: /idea and then what you'd like.`);
-    const { mark, idea, why } = this.ideas.take(p, { member: this.store.memberByTelegram(from.id), from, text, chatId: chat.id, messageId: message_id });
+    if (!text.trim()) return answer('Write your idea after it, like this: /idea and then what you\'d like.');
+    const { id, why } = this.ideas.take(p, { member: this.store.memberByTelegram(from.id), from, text, chatId: chat.id, messageId: message_id });
     if (why) return answer(why);
-    if (!await this.mark(chat.id, message_id, mark)) await answer(mark === ON_BOARD ? "Thanks. It's on the Board." : `Thanks. ${this.projects.nameOf(p.lead_id)} will have a look.`);
-    const lead = idea && this.store.member(p.lead_id);
-    if (lead?.telegram_id) await this.trySay(lead.telegram_id, ideaText(idea), ideaButtons(idea), { stacked: true });
+    if (!await this.mark(chat.id, message_id, LOOKING)) await answer("Thanks. I'll find the right project for it.");
+    this.ideas.sort(id); // after the mark, so the one for the Board can't be overtaken by it
   }
   /** Puts a mark on a message. Some groups don't allow that, and then it answers false. */
   async mark(chatId, messageId, emoji) {
@@ -201,10 +200,10 @@ export class Bot {
   }
   /** Whoever leads a project asks the group. Everyone there sees the project's name, so it always takes a tap. */
   onAskIdeas(chatId, member) {
-    const led = this.ideas?.led(member) ?? [];
+    const led = this.ideas?.led(member) ?? [], admin = member.role === 'admin';
     if (this.groupId() === null) return this.say(chatId, "I'm not in a group yet.");
-    if (!led.length) return this.say(chatId, "You don't lead a project. Whoever leads one can ask the group about it.");
-    return this.say(chatId, `Which project should I ask the group about? Everyone there sees its name, and can reply with ideas.`, led.slice(0, 8).map((p) => [p.name, `ideas:ask:${p.id}`]), { stacked: true });
+    if (!led.length && !admin) return this.say(chatId, "You don't lead a project. Whoever leads one can ask the group about it.");
+    return this.say(chatId, `What should I ask the group about? Everyone there sees the project's name, and can reply with ideas.`, [...led.filter((p) => !this.ideas.isShelf(p.id)).slice(0, 8).map((p) => [p.name, `ideas:ask:${p.id}`]), ...(admin ? [['Something new', 'ideas:new:0']] : [])], { stacked: true });
   }
   /** Asks the group about one project. */
   async askGroup(member, projectId) {
@@ -376,7 +375,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -415,14 +414,19 @@ export class Bot {
         return why ? this.trySay(chat.id, whyText(why, this.publicUrl)) : keep(() => false);
       }
       if (what === 'ideas') {
-        const asked = kind === 'ask' && await this.askGroup(member, id);
+        const about = kind === 'new' && member.role === 'admin' ? this.projects.shelf().id : id, asked = ['ask', 'new'].includes(kind) && await this.askGroup(member, about);
         await note(asked ? 'Done. I asked the group.' : 'Only whoever leads a project can ask about it.'); return asked ? keep(() => false) : undefined;
       }
       if (what === 'idea') {
-        const idea = this.ideas.answer(member, id, kind === 'yes');
-        if (!idea) { await note('That was already answered.'); return keep(() => false); }
-        await note(idea.title ? "It's on the Board." : 'OK.');
-        if (idea.title && idea.message_id) await this.mark(idea.chat_id, idea.message_id, ON_BOARD);
+        const done = this.ideas.answer(member, id, kind);
+        if (!done) { await note('That was already answered.'); return keep(() => false); }
+        if (done.ask) { await note(); const [content, buttons] = done.ask; await this.trySay(chat.id, content, buttons, { stacked: true }); return keep(() => false); }
+        await note(done.title ? `It's on the Board, in ${done.project}.` : done.lead ? `${done.lead} leads that one, so I asked them.` : 'OK.');
+        return keep(() => false);
+      }
+      if (what === 'start') {
+        const p = this.projects.project(member, this.projects.startFrom(member, id)); await note('Done.');
+        await this.trySay(chat.id, `${p.name} is a project now, and you lead it. Everyone in the office is in it, and I told them. Your idea is its first card.\n\nTo see it, send /board ${p.name}`);
         return keep(() => false);
       }
       if (what === 'waiting') { await note(); await this.onWaiting(chat.id, member); return keep(() => false); }

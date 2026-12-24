@@ -24,25 +24,42 @@ function cleanRepo(text) {
   return url.href.slice(0, 300);
 }
 
+/** A project's name from a card's title, cut at a word. */
+export function nameFrom(title) {
+  const all = cleanName(title, 120);
+  return all.length <= 40 ? all : all.slice(0, 41).replace(/\s+\S*$/u, '').slice(0, 40).replace(/[\s,;:.!?-]+$/u, '');
+}
+
 /** Emits 'change' with the ids of the members allowed to know about it. */
 export class Projects extends EventEmitter {
   constructor(store) { super(); this.setMaxListeners(100); this.store = store; this.onGitHub = () => undefined; this.readingOf = () => null; this.canMerge = () => false; this.workOf = () => null; this.selfOf = () => null; this.mergerOf = (p) => p.lead_id; }
 
   // ---- looking
   people(projectId) {
+    if (projectId === this.shelfId()) return this.store.members().map(({ id, name, wing }) => ({ id, name, wing }));
     return this.store.sql('SELECT m.id, m.name, m.wing FROM project_member p JOIN member m ON m.id = p.member_id WHERE p.project_id = ? AND m.removed IS NULL ORDER BY m.wing').all(projectId);
   }
   mine(me) {
-    return this.store.sql('SELECT p.* FROM project p JOIN project_member m ON m.project_id = p.id WHERE m.member_id = ? AND p.closed IS NULL ORDER BY p.made, p.id').all(me.id);
+    const all = this.store.sql('SELECT p.* FROM project p JOIN project_member m ON m.project_id = p.id WHERE m.member_id = ? AND p.closed IS NULL ORDER BY p.made, p.id').all(me.id), id = this.shelfId();
+    return id ? [...all, this.store.sql('SELECT * FROM project WHERE id = ?').get(id)] : all;
+  }
+  /** The board for ideas that aren't a project yet. Everyone in the office is on it, so nobody is listed in it. Null until there is one. */
+  shelfId() { return Number(this.store.setting('new_projects')) || null; }
+  shelf() {
+    if (!this.shelfId()) {
+      const { lastInsertRowid } = this.store.sql("INSERT INTO project (name, kind, repo, lead_id, made) VALUES ('New projects', 'research', NULL, ?, ?)").run(this.store.admins()[0].id, this.store.now());
+      this.store.setSetting('new_projects', Number(lastInsertRowid));
+    }
+    return this.store.sql('SELECT * FROM project WHERE id = ?').get(this.shelfId());
   }
   /** Everything one member may see, and nothing else. */
   view(me) {
     return this.mine(me).map((p) => {
-      const people = this.people(p.id), named = (id) => this.nameOf(id), cards = this.store.sql('SELECT * FROM card WHERE project_id = ? ORDER BY number').all(p.id);
+      const shelf = p.id === this.shelfId(), people = this.people(p.id), named = (id) => this.nameOf(id), cards = this.store.sql('SELECT * FROM card WHERE project_id = ? ORDER BY number').all(p.id);
       const lead = people.find((m) => m.id === p.lead_id) ?? null, on = (c) => this.onGitHub(p.id, c);
       const plan = (c) => (c.state === 'doing' ? this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, c.owner_id) : null);
       return {
-        id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1,
+        id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1, shelf,
         people: people.map(({ name, wing }) => ({ name, wing })),
         cards: cards.map((c) => {
           const x = plan(c), notes = ['doing', 'checking'].includes(c.state) ? this.store.sql('SELECT text, added FROM progress WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 8').all(c.id, c.owner_id) : [];
@@ -50,7 +67,7 @@ export class Projects extends EventEmitter {
           return {
           id: c.id, number: c.number, title: c.title, note: c.note, state: c.state, owner: named(c.owner_id), agent: c.agent,
           madeBy: named(c.made_by), checkedBy: named(c.checked_by), yours: c.owner_id === me.id, given: c.given !== null, canRemove: p.lead_id === me.id || c.made_by === me.id,
-          next: nextStep(c, { me, people, lead, ...about, canMerge: this.canMerge(me, p, c), self: this.selfOf(p, c), merger: people.find((m) => m.id === this.mergerOf(p, c)) ?? lead }),
+          made: c.made, next: shelf ? { text: 'Not started. Whoever makes it a project leads it.', you: false } : nextStep(c, { me, people, lead, ...about, canMerge: this.canMerge(me, p, c), self: this.selfOf(p, c), merger: people.find((m) => m.id === this.mergerOf(p, c)) ?? lead }),
           // For the Floor. The plan was written for its owner's own chat, so only they see it here too.
           now: nowOn(c, about), step: stepOf(c, x), changed: c.changed, notes: notes.map((n) => ({ text: n.text, at: n.added })), work: this.workOf(p.id, c),
           ...(c.owner_id === me.id && x?.ok && x.text ? { plan: x.text } : {}),
@@ -106,6 +123,7 @@ export class Projects extends EventEmitter {
   }
 
   changeProject(me, id, { action, person, repo, on }) {
+    if (id === this.shelfId()) throw new OfficeError('This board is for everyone in the office, so it stays as it is.');
     if (action === 'lead') return this.takeLead(me, id);
     const p = this.led(me, id);
     if (action === 'close') {
@@ -148,11 +166,37 @@ export class Projects extends EventEmitter {
   makeCard(me, projectId, { title, note }) {
     const p = this.project(me, projectId), text = cleanText(title, 120);
     if (!text) throw new OfficeError('Give the card a title.');
-    const { cards, last } = this.store.sql('SELECT count(*) AS cards, coalesce(max(number), 0) AS last FROM card WHERE project_id = ?').get(p.id);
-    if (cards >= MAX_CARDS) throw new OfficeError('This project is full. Remove some finished cards first.');
-    const now = this.store.now();
-    this.store.sql('INSERT INTO card (project_id, number, title, note, made_by, made, changed) VALUES (?, ?, ?, ?, ?, ?, ?)').run(p.id, last + 1, text, cleanText(note, 600), me.id, now, now);
+    const number = this.nextNumber(p.id), now = this.store.now();
+    const { lastInsertRowid } = this.store.sql('INSERT INTO card (project_id, number, title, note, made_by, made, changed) VALUES (?, ?, ?, ?, ?, ?, ?)').run(p.id, number, text, cleanText(note, 600), me.id, now, now);
     this.tell(p.id);
+    return Number(lastInsertRowid);
+  }
+  nextNumber(projectId) {
+    const { cards, last } = this.store.sql('SELECT count(*) AS cards, coalesce(max(number), 0) AS last FROM card WHERE project_id = ?').get(projectId);
+    if (cards >= MAX_CARDS) throw new OfficeError('This project is full. Remove some finished cards first.');
+    return last + 1;
+  }
+  /** Puts a card nobody has started in another project they're in, or with no `to`, on the board for new projects. */
+  moveCard(me, id, to = null) {
+    const { c, p } = this.card(me, id), t = to === null ? this.shelf() : this.project(me, to);
+    if (p.lead_id !== me.id && c.made_by !== me.id) throw new OfficeError('Only the lead, or whoever made this card, can move it.');
+    if (t.id !== p.id) this.put(c, t.id);
+  }
+  put(c, projectId) {
+    if (c.state !== 'todo') throw new OfficeError('Only a card nobody has started can move.');
+    if (this.store.sql('SELECT 1 FROM pull WHERE card_id = ?').get(c.id)) throw new OfficeError("There's already work on GitHub for this card, so it stays here.");
+    const note = c.note.replace(/\bAfter:\s*\d+(?:(?:\s*[,&]\s*|\s+and\s+)\d+)*\.?\s*/i, ''); // those numbers belong to cards in the old project
+    this.store.sql('UPDATE card SET project_id = ?, number = ?, note = ?, changed = ? WHERE id = ?').run(projectId, this.nextNumber(projectId), note, this.store.now(), c.id);
+    this.tell(c.project_id); this.tell(projectId);
+  }
+  /** Makes an idea from the board for new projects a project of its own. Whoever does it leads it, and everyone in the office is in it, because they all saw the idea. */
+  startFrom(me, id, { name = null } = {}) {
+    const { c, p } = this.card(me, id);
+    if (p.id !== this.shelfId()) throw new OfficeError('That already is in a project.');
+    const kind = this.store.sql('SELECT kind FROM idea WHERE card_id = ?').get(id)?.kind ?? 'code';
+    const made = this.makeProject(me, { name: cleanName(name, 40) || nameFrom(c.title), kind, people: this.store.members().filter((m) => m.id !== me.id).map((m) => m.name) });
+    this.put(c, made);
+    return made;
   }
 
   /** The card reached its owner's agent. */
@@ -163,6 +207,7 @@ export class Projects extends EventEmitter {
 
   changeCard(me, id, { action, agent }, { merged = false, own = false } = {}) {
     const { c, p } = this.card(me, id), now = this.store.now(), leads = p.lead_id === me.id;
+    if (p.id === this.shelfId() && action !== 'remove') throw new OfficeError('This is an idea for a new project. Make it a project first.');
     // Each change names the state it starts from, so a page that is out of date can't undo someone else's move.
     const go = (from, set, values, sorry) => {
       if (this.store.sql(`UPDATE card SET ${set}, changed = ? WHERE id = ? AND state = ?`).run(...values, now, id, from).changes !== 1) throw new OfficeError(sorry);
