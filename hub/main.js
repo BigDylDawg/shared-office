@@ -5,6 +5,7 @@ import { OfficeError, Store, cleanName } from './store.js';
 import { Floor } from './floor.js';
 import { Projects } from './projects.js';
 import { makeServer } from './server.js';
+import { Found } from './found.js';
 import { Help } from './help.js';
 import { Releases } from './release.js';
 import { Ideas } from './ideas.js';
@@ -55,6 +56,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   const ideas = jobs.ideas = new Ideas({ store, projects, jobs, url: settings.publicUrl, tell, mark: async (...where) => bot?.mark(...where) ?? false });
   const help = jobs.help = new Help({ store, projects, jobs, tell, log });
   projects.helpable = (me) => help.open(me);
+  const found = jobs.found = new Found({ store, projects, jobs, tell, log });
   const releases = jobs.releases = new Releases({ store, projects, pulls, tell, post: async (text) => bot?.sayToGroup(text) ?? false, log });
   projects.onGitHub = (projectId, card) => pulls.on(projectId, card);
   projects.workOf = (projectId, card) => pulls.pageOf(projectId, card);
@@ -64,7 +66,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   pulls.decides = (cardId) => { const c = store.sql('SELECT * FROM card WHERE id = ?').get(cardId); return Boolean(jobs.selfOf(store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id), c)); };
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
   pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
-  const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
+  const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } found.look(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
   const releasing = setInterval(() => { if (bot) releases.look().catch((error) => log(`Looking for new versions failed: ${error.message}`)); }, 120_000); releasing.unref();
   const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();
   const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m) => bot?.sayToGroup(`${m.name}'s wing is open.`), onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
