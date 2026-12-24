@@ -125,6 +125,7 @@ export async function startHub(settings, { log = console.log } = {}) {
       bot = new Bot({ store, floor, projects, jobs, pulls, ideas, telegram, publicUrl: settings.publicUrl, floorLink: web.floorLink, username: me.username, log });
       await bot.sendNews(); // before anyone new can join, so they don't get old news
       await bot.tellOutdated();
+      await bot.tellCutNames();
       log(`The bot is listening as @${me.username}`);
       await bot.setMenus();
       pulls.start();
@@ -134,7 +135,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   } else log('No Telegram token is set, so the bot is off.');
 
   return {
-    store, floor, projects, jobs, pulls, ideas, help, releases, backups, floorLink: web.floorLink, port: web.server.address().port,
+    tellCutNames: () => bot?.tellCutNames(), store, floor, projects, jobs, pulls, ideas, help, releases, backups, floorLink: web.floorLink, port: web.server.address().port,
     async stop() {
       stopping.abort();
       backups.stop();

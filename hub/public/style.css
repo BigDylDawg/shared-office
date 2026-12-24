@@ -19,7 +19,7 @@ canvas{display:block;width:100%}
 #stage span.stuck{color:#a3122f}
 #building{height:100%}
 #stage button,#stage a{position:absolute;padding:0;border:0;background:none;min-height:0;text-align:left;border-radius:calc(var(--unit)*10)}#stage :is(button,a):hover{box-shadow:0 0 0 3px #fff,0 0 0 6px #4a2b3d}#stage :is(button,a):focus-visible{outline:0;box-shadow:0 0 0 3px #fff,0 0 0 7px #1d5fae}
-#stage span{position:absolute;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;padding:0 calc(var(--unit)*7);height:auto!important;max-height:calc(var(--unit)*36);background:#fffdf6;color:#33202b;font-size:calc(var(--unit)*12.6);line-height:calc(var(--unit)*15.6);font-weight:700;border-block:calc(var(--unit)*2) solid #fffdf6;border-radius:calc(var(--unit)*3);box-shadow:calc(var(--unit)*1.5) calc(var(--unit)*2.5) 0 #33202b40}
+#stage span{position:absolute;overflow:hidden;white-space:pre;padding:0 calc(var(--unit)*7);height:auto!important;max-height:calc(var(--unit)*36);background:#fffdf6;color:#33202b;font-size:calc(var(--unit)*12.6);line-height:calc(var(--unit)*15.6);font-weight:700;border-block:calc(var(--unit)*2) solid #fffdf6;border-radius:calc(var(--unit)*3);box-shadow:calc(var(--unit)*1.5) calc(var(--unit)*2.5) 0 #33202b40}
 .stale canvas{filter:grayscale(1) opacity(.6)}
 #wings{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:24px}
 #wings h2{font-size:21px;margin:0;padding-top:12px;border-top:6px solid var(--wing)}

@@ -12,7 +12,7 @@ import { watched } from './pulls.js';
 import { OfficeError, cleanLines } from './store.js';
 import { tidy } from './help.js';
 import { comesAfter, freedBy, inOrder } from './next.js';
-import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
 const SLOW = new Set(['read', 'sort']); // jobs that Claude answers with text
@@ -324,7 +324,7 @@ export class Jobs {
       if (!can.length || (can.every(known) && finished <= last.finished) || can.some((c) => now - c.since < OFFER_AFTER)) continue;
       this.store.setSetting(key, JSON.stringify({ cards: [...new Set([...last.cards, ...can.map((c) => c.id)])].slice(-300), finished }));
       const { computer, now: live } = this.live(me), hour = new Date(now).getUTCHours();
-      this.tell(me, offerText({ cards: can, agent: this.bossOf(me), away: Boolean(computer) && !live, off: this.wants.get(computer?.id) === 'off' }), can.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`]), { quiet: hour >= 6 && hour < 14 }); // no sound at night in the US
+      this.tell(me, offerText({ cards: can, agent: this.bossOf(me), away: Boolean(computer) && !live, off: this.wants.get(computer?.id) === 'off' }), cardButtons(can, 'take'), { quiet: hour >= 6 && hour < 14 }); // no sound at night in the US
     }
   }
   /** An agent says its card is done, but nothing came to GitHub. For some cards that's right, and only their owner can tell. */
@@ -376,11 +376,11 @@ export class Jobs {
       const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
     }
-    if (need.check.length) out.push([remindText(need.check), need.check.slice(0, 5).map((c) => [c.title, `look:card:${c.id}`])]);
+    if (need.check.length) out.push([remindText(need.check), cardButtons(need.check, 'look')]);
     for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done, and there's nothing on GitHub for it.`, this.doneButtons(c)]);
     for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
     for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
-    if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c, n) => `${need.take.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, need.take.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`])]);
+    if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c, n) => `${need.take.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, cardButtons(need.take, 'take')]);
     if (need.help.length) out.push(this.help.offerAsk(need.help));
     return out;
   }
@@ -397,7 +397,7 @@ export class Jobs {
       if (!check.length && !own) continue;
       this.store.setSetting(key, String(now));
       if (own) this.tell(me, waitingText(own + check.length), [['Show me', 'waiting:all:0']]);
-      else this.tell(me, remindText(check), check.slice(0, 5).map((c) => [c.title, `look:card:${c.id}`]));
+      else this.tell(me, remindText(check), cardButtons(check, 'look'));
     }
   }
 
@@ -455,7 +455,7 @@ export class Jobs {
     for (const x of this.store.sql("SELECT id, ask FROM question WHERE member_id = ? AND state = 'open'").all(me.id)) if (!open.has(x.ask)) this.closeQuestion(x.id, 'gone');
   }
   question(me, id) { const x = this.store.sql("SELECT * FROM question WHERE id = ? AND member_id = ? AND state = 'open'").get(id, me.id); return x ? { ...x, options: JSON.parse(x.options) } : null; }
-  questionAsk(x) { return [questionText(x), [...x.options.map((o, i) => [`${o.label.length > 55 ? `${o.label.slice(0, 54)}…` : o.label}${o.advised ? ' (advised)' : ''}`, `reply:${i}:${x.id}`]), ['Answer in your own words', `reply:own:${x.id}`]]]; }
+  questionAsk(x) { return [questionText(x), [...x.options.map((o, i) => [`${brief(o.label)}${o.advised ? ' (advised)' : ''}`, `reply:${i}:${x.id}`]), ['Answer in your own words', `reply:own:${x.id}`]]]; }
   /** What it was about isn't kept once it's over. */
   closeQuestion(id, state) { this.store.sql("UPDATE question SET state = ?, text = '', options = '[]', writing = NULL WHERE id = ?").run(state, id); }
   answerQuestion(me, id, { choice = null, text = '' }) {
@@ -481,8 +481,12 @@ export class Jobs {
     return x;
   }
   /** The plan they are writing about, once. */
-  /** What their next message answers: { id, question, help }, or null. */
+  /** Their next message is the new name of a project they lead. */
+  startNaming(me, id) { const p = this.projects.led(me, id); this.takeWriting(me); this.store.setSetting(`naming:${me.id}`, JSON.stringify({ id, at: this.store.now() })); return p; }
+  /** What their next message answers: { id, question, help, project }, or null. */
   takeWriting(me) {
+    const naming = JSON.parse(this.store.setting(`naming:${me.id}`) ?? 'null');
+    if (naming) { this.store.setSetting(`naming:${me.id}`, null); if (this.store.now() - naming.at < 30 * 60_000) return { id: naming.id, project: true }; }
     const x = this.store.sql('SELECT id, writing, 0 AS question FROM plan WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 1 FROM question WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 2 FROM help WHERE owner_id = ? AND writing IS NOT NULL ORDER BY writing DESC LIMIT 1').get(me.id, me.id, me.id);
     if (!x) return null;
     for (const table of ['plan', 'question']) this.store.sql(`UPDATE ${table} SET writing = NULL WHERE member_id = ?`).run(me.id);
@@ -492,7 +496,7 @@ export class Jobs {
   /** Cards that were handed over before their owner's program could bring a plan to the chat. */
   catchUp(me) {
     const cards = this.store.sql("SELECT c.id, c.title FROM card c WHERE c.owner_id = ? AND c.state = 'doing' AND c.given IS NOT NULL AND NOT EXISTS (SELECT 1 FROM plan WHERE card_id = c.id) ORDER BY c.number").all(me.id);
-    if (cards.length) this.tell(me, catchUpText(cards.length), cards.map((c) => [`Get the plan: ${c.title}`, `send:card:${c.id}`]));
+    if (cards.length) this.tell(me, catchUpText(cards), cards.map((c, i) => [cards.length > 1 ? `Get plan ${i + 1}` : 'Get the plan', `send:card:${c.id}`]));
   }
   /**
    * The app asks its person before a helper may start in a new folder, and never asks for its own projects folder.

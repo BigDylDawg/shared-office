@@ -11,7 +11,7 @@ import { NEWS, newsMessage, outdatedMessage } from './news.js';
 import { LOOKING } from './ideas.js';
 import { olderThan } from './jobs.js';
 import { VERSION } from '../link/office.mjs';
-import { COMPUTERS, askWhatText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
+import { COMPUTERS, askWhatText, brief, nameCutText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
 
 const WORDS = { working: 'working', idle: 'idle', stuck: 'stuck', asleep: 'asleep', unknown: 'here' };
 const STATUS = { command: 'status', description: 'Who is online, working or stuck' };
@@ -103,6 +103,16 @@ export class Bot {
     for (const m of this.store.admins()) if (m.telegram_id) await this.trySay(m.telegram_id, text);
   }
 
+  /** Until 2026-12-24 a project's name was cut at 40 letters without a word. Whoever leads one with exactly that many can write the rest, and hears of it once. */
+  async tellCutNames() {
+    for (const p of this.store.sql('SELECT * FROM project WHERE closed IS NULL AND lead_id IS NOT NULL AND length(name) = 40').all()) {
+      const key = `name-cut:${p.id}`, me = this.store.member(p.lead_id);
+      if (this.store.setting(key) || !me?.telegram_id || p.name.includes(' ') === false) continue;
+      this.store.setSetting(key, 'told');
+      await this.trySay(me.telegram_id, nameCutText({ project: p.name }), [['Write the whole name', `rename:ask:${p.id}`]]);
+    }
+  }
+
   /** The command menu is set per member, so strangers who open the bot see none. */
   async setMenus() {
     const quietly = (method, params) => this.telegram(method, params).catch((error) => this.log(error.message));
@@ -180,6 +190,7 @@ export class Bot {
     if (about !== null && !match) {
       try {
         if (about.help) return void this.jobs.help.write(member, about.id, text);
+        if (about.project) { this.projects.changeProject(member, about.id, { action: 'rename', name: text }); return this.say(chat.id, `Done. It's called ${this.projects.project(member, about.id).name} now.`); }
         const said = text.slice(0, 1500), x = about.question ? this.jobs.question(member, about.id) : this.jobs.plan(member, about.id);
         const { why } = about.question ? this.jobs.answerQuestion(member, about.id, { text: said }) : this.jobs.reply(member, about.id, { text: said });
         return why ? this.say(chat.id, notPassedText({ ...x, ok: false, text: said, why, url: this.publicUrl }), [['Try again', about.question ? `reply:own:${about.id}` : `plan:change:${about.id}`]]) : undefined;
@@ -232,7 +243,7 @@ export class Bot {
     const led = this.ideas?.led(member) ?? [], admin = member.role === 'admin';
     if (this.groupId() === null) return this.say(chatId, "I'm not in a group yet.");
     if (!led.length && !admin) return this.say(chatId, "You don't lead a project. Whoever leads one can ask the group about it.");
-    return this.say(chatId, `What should I ask the group about? Everyone there sees the project's name, and can reply with ideas.`, [...led.filter((p) => !this.ideas.isShelf(p.id)).slice(0, 8).map((p) => [p.name, `ideas:ask:${p.id}`]), ...(admin ? [['Something new', 'ideas:new:0']] : [])], { stacked: true });
+    return this.say(chatId, `What should I ask the group about? Everyone there sees the project's name, and can reply with ideas.`, [...led.filter((p) => !this.ideas.isShelf(p.id)).slice(0, 8).map((p) => [brief(p.name), `ideas:ask:${p.id}`]), ...(admin ? [['Something new', 'ideas:new:0']] : [])], { stacked: true });
   }
   /** Asks the group about one project. */
   async askGroup(member, projectId) {
@@ -405,7 +416,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help', 'release'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help', 'release', 'rename'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -459,6 +470,7 @@ export class Bot {
         await this.trySay(chat.id, `${p.name} is a project now, and you lead it. Everyone in the office is in it, and I told them. Your idea is its first card.\n\nTo see it, send /board ${p.name}`);
         return keep(() => false);
       }
+      if (what === 'rename') { const p = this.jobs.startNaming(member, id); await note(); return this.trySay(chat.id, `What should ${p.name} be called? Your next message here is the new name.`); }
       if (what === 'release') {
         const { releases } = this.jobs;
         if (kind === 'no') { releases.later(member, id); await note('OK. The button stays there for later.'); return keep((data) => data !== query.data); }

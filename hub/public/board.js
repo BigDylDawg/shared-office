@@ -99,7 +99,7 @@ function places(c, p) {
 }
 /** Makes an idea its own project. The name can be changed first. */
 async function start(c) {
-  const short = c.title.length <= 40 ? c.title : c.title.slice(0, 41).replace(/\s+\S*$/, ''), name = prompt('What should the project be called? You lead it, and everyone in the office is in it.', short);
+  const short = c.title.length <= 80 ? c.title : c.title.slice(0, 81).replace(/\s+\S*$/, ''), name = prompt('What should the project be called? You lead it, and everyone in the office is in it.', short);
   if (name?.trim()) await change('/api/card', { id: c.id, action: 'start', name }, ({ started }) => { chosen = started; return `${name.trim()} is a project now, and you lead it.`; });
 }
 
@@ -164,6 +164,7 @@ $('new-card').addEventListener('submit', async (event) => {
 });
 $('take-lead').addEventListener('click', () => change('/api/project', { id: chosen, action: 'lead' }, 'You lead this project now.'));
 $('lead-only').addEventListener('change', ({ target }) => change('/api/project', { id: current().id, action: 'lead-only', on: target.checked }, target.checked ? 'Only you add work to this project now.' : 'People can add their own approved cards now.'));
+$('rename').addEventListener('click', () => { const p = current(), name = prompt('What should the project be called?', p.name); if (name?.trim() && name.trim() !== p.name) change('/api/project', { id: p.id, action: 'rename', name }, 'Renamed.'); });
 $('close').addEventListener('click', () => { const p = current(); if (confirm(`Close ${p.name}? It leaves everyone's board, and there is no button yet to bring it back.`)) change('/api/project', { id: p.id, action: 'close' }, `${p.name} is closed.`); });
 
 connect({

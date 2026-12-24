@@ -7,7 +7,7 @@
 //   - Something new goes on a board of its own, "New projects", until somebody makes it a project.
 // The answer in the group is only a mark on the message, so the chat stays quiet.
 import { OfficeError, cleanName, cleanText } from './store.js';
-import { ideaButtons, ideaText, onBoardText, whereText } from './setup.js';
+import { brief, ideaButtons, ideaText, onBoardText, whereText } from './setup.js';
 
 const LONGEST = 500, WAITING_EACH = 5, WAITING_MEMBER = 20, WAITING_ALL = 50; // so one person can't bury the lead in them
 const TRIES = 2, MOST = 12; // how often Claude is asked about one idea, and how many projects it picks from
@@ -30,7 +30,7 @@ export function placeFrom(text, projectIds) {
   const [first = '', ...rest] = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean), why = cleanText(rest.join(' ').replace(/^why:\s*/i, ''), 160) || null;
   const number = /^(\d{1,2})\b[.)]?/.exec(first)?.[1], fresh = /^NEW:\s*(.{2,80}?)\s*\((code|planning)\)\.?$/i.exec(first);
   if (number) return projectIds[number - 1] ? { projectId: projectIds[number - 1], why } : null;
-  const name = fresh && cleanName(fresh[1], 40);
+  const name = fresh && cleanName(fresh[1], 80);
   return name ? { projectId: null, name, kind: fresh[2].toLowerCase() === 'code' ? 'code' : 'research', why } : null;
 }
 
@@ -149,7 +149,7 @@ export class Ideas {
     if (i.step === 'lead') return [ideaText({ ...i, fresh: this.isShelf(i.project_id) }), ideaButtons(i)];
     const key = `sort-update:${me.id}`, old = first && this.jobs?.cantSort(me) === 'old' && !this.store.setting(key);
     if (old) this.store.setSetting(key, 1);
-    return [whereText({ ...i, url: old ? this.url : null }), [...this.options(me, i).slice(0, 8).map((p) => [p.name, `idea:to-${p.id}:${i.id}`]), ['A new project', `idea:new:${i.id}`], ['No', `idea:no:${i.id}`]]];
+    return [whereText({ ...i, url: old ? this.url : null }), [...this.options(me, i).slice(0, 8).map((p) => [brief(p.name), `idea:to-${p.id}:${i.id}`]), ['A new project', `idea:new:${i.id}`], ['No', `idea:no:${i.id}`]]];
   }
   /**
    * A button on such a message: 'yes', 'no', 'where' (somewhere else), 'new' or 'to-7'. Gives back { title, project }, { lead }, { ask } with the next message, or { no }.

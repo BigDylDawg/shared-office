@@ -26,11 +26,11 @@
       <button>Add card</button>
     </form>
     <div id="groups"></div>
-    <details id="manage"><summary>Manage this project</summary><ul id="people"></ul><p id="lead-only-row"><label><input id="lead-only" type="checkbox"> Only the lead adds work. A friend checks each card, and then it comes to you to merge.</label></p><button id="close" type="button">Close project</button></details>
+    <details id="manage"><summary>Manage this project</summary><ul id="people"></ul><p id="lead-only-row"><label><input id="lead-only" type="checkbox"> Only the lead adds work. A friend checks each card, and then it comes to you to merge.</label></p><button id="rename" type="button">Rename</button> <button id="close" type="button">Close project</button></details>
   </section>
   <details><summary>Start a new project</summary>
     <form id="new-project">
-      <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
+      <label>Name <input name="name" required maxlength="80" autocomplete="off"></label>
       <label>Kind <select name="kind"><option value="code">App or code</option><option value="research">Research or planning</option></select></label>
       <label>Where its files live, if you have a place <input name="repo" type="url" placeholder="https://github.com/…" autocomplete="off"></label>
       <fieldset id="new-people"></fieldset>

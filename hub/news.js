@@ -110,6 +110,10 @@ export const NEWS = [
     'When a new version of a project is ready for everybody, I ask whoever leads it. One tap releases it, and then I tell the group what is new and where to find it.',
     "There's nothing to install or update for this.",
   ] },
+  { id: 19, items: [
+    'Long titles are no longer cut off. That goes for project names, the notes on the Floor and my messages here. Thanks for telling us.',
+    'You can rename a project you lead: on the Board, under Manage this project.',
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */
