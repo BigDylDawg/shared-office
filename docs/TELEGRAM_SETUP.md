@@ -52,7 +52,7 @@ Open the link it prints and press **Start**. The bot should say hello by name. T
 ## 5. Check it
 
 - Send the bot `/status`. It should answer.
-- Send `/board`. It should say you have no projects yet, or show one.
+- Send `/board`. It should say you have no projects yet, show one, or ask which one with a button for each.
 - Ask someone who isn't in the office to send it `/status`. They should get **no answer at all**.
 
 ## 6. Make the group
