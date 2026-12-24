@@ -11,7 +11,7 @@ import { NEWS, newsMessage, outdatedMessage } from './news.js';
 import { LOOKING } from './ideas.js';
 import { olderThan } from './jobs.js';
 import { VERSION } from '../link/office.mjs';
-import { COMPUTERS, askWhatText, brief, nameCutText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
+import { COMPUTERS, askWhatText, brief, listed, nameCutText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
 
 const WORDS = { working: 'working', idle: 'idle', stuck: 'stuck', asleep: 'asleep', unknown: 'here' };
 const STATUS = { command: 'status', description: 'Who is online, working or stuck' };
@@ -218,10 +218,9 @@ export class Bot {
 
   async onWaiting(chatId, member) {
     const asks = await this.jobs.asks(member);
+    const { take, help, ...yours } = this.jobs.mine(member), others = Object.values(yours).some((x) => x.length) ? [] : this.projects.view(member).flatMap((p) => p.cards.filter((c) => c.yours && c.state !== 'done').map((c) => `- ${c.title}: ${c.next?.text ?? ''}`));
+    if (!asks.length || others.length) await this.say(chatId, `Nothing is waiting for you.${others.length ? `\n\nYour cards:\n${others.join('\n')}` : ''}`);
     for (const [content, buttons] of asks) await this.trySay(chatId, content, buttons, { stacked: true });
-    if (asks.length) return undefined;
-    const others = this.projects.view(member).flatMap((p) => p.cards.filter((c) => c.yours && c.state !== 'done').map((c) => `- ${c.title}: ${c.next?.text ?? ''}`));
-    return this.say(chatId, `Nothing is waiting for you.${others.length ? `\n\nYour cards:\n${others.join('\n')}` : ''}`);
   }
   /** Somebody in the group has an idea. The answer is a mark on their message, and words only if something is wrong. */
   /** `how` is 'asked', 'command', or 'reply' for an answer to something that wasn't a question for ideas. Those are mostly chat, so the bot says nothing back unless it has to. */
@@ -560,10 +559,11 @@ export class Bot {
       return note(error.message); // full, or the name was taken meanwhile. The request stays open.
     }
     if (!member) return note('That was already answered.');
+    const inAlso = this.projects.welcome(member);
     this.floor.check();
     await note('They are in');
-    await settle(`${member.name} is in (Telegram name: ${request.shown_name}).${this.missingTailscale() ? ` ${member.name} still needs a Tailscale invite from you. Send /tailscale to see how I can hand it out.` : ''}`);
+    await settle(`${member.name} is in (Telegram name: ${request.shown_name}).${inAlso.length ? ` I also added them to ${listed(inAlso)}.` : ''}${this.missingTailscale() ? ` ${member.name} still needs a Tailscale invite from you. Send /tailscale to see how I can hand it out.` : ''}`);
     await this.setMenu(member);
-    await this.askComputer(member.telegram_id, `You're in, ${member.name}. Welcome to ${this.floor.officeName}.\n\n`).catch((error) => this.log(error.message));
+    await this.askComputer(member.telegram_id, `You're in, ${member.name}. Welcome to ${this.floor.officeName}.${inAlso.length ? ` You can already see ${listed(inAlso)}: send /board.` : ''}\n\n`).catch((error) => this.log(error.message));
   }
 }

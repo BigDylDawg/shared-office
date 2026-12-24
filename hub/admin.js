@@ -1,6 +1,7 @@
 // Runs the office from its own computer, with or without Telegram.
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { Projects } from './projects.js';
 import { Store } from './store.js';
 import { COMMAND, readSettings } from './main.js';
 import { copyOffice, listBackups, restoreOffice } from './backup.js';
@@ -40,7 +41,7 @@ const commands = {
     if (m.telegram_id) throw new Error(`${m.name} already has a Telegram account connected.`);
     return `Open this on the phone or computer where ${m.name} uses Telegram, then press Start (works once, for a day):\n  https://t.me/${bot}?start=${store.makeCode('telegram', { memberId: m.id })}`;
   },
-  add() { return `${store.addMember({ name }).name} is in.\n\n${steps(need(name))}`; },
+  add() { const m = store.addMember({ name }), also = new Projects(store).welcome(m); return `${m.name} is in.${also.length ? ` Also in: ${also.join(', ')}.` : ''}\n\n${steps(need(name))}`; },
   code() { if (!name) throw new Error(`Say whose computer: ${COMMAND} code Riley`); return steps(need(name)); },
   floor() { return floorLink(need(name)); },
   list() {

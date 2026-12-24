@@ -121,9 +121,9 @@ export function makeServer({ store, floor, projects, jobs, publicUrl, behindProx
       const code = store.takeCode('computer', body.code);
       const member = code && store.member(code.member_id);
       if (!member) throw new Refused(403, 'bad-code');
-      const computer = store.addComputer({ memberId: member.id, publicKey: body.publicKey, linkVersion: String(body.version ?? '').slice(0, 20) });
+      const first = !store.sql('SELECT 1 FROM computer WHERE member_id = ?').get(member.id), computer = store.addComputer({ memberId: member.id, publicKey: body.publicKey, linkVersion: String(body.version ?? '').slice(0, 20) });
       floor.check();
-      onJoined(member);
+      onJoined(member, { first });
       log(`${member.name}'s computer joined`);
       return { computer: computer.id, member: member.name, office: floor.officeName, now: store.now() };
     },

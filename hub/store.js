@@ -109,6 +109,8 @@ export class Store {
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'step'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN step TEXT NOT NULL DEFAULT 'lead'; ALTER TABLE idea ADD COLUMN title TEXT; ALTER TABLE idea ADD COLUMN kind TEXT; ALTER TABLE idea ADD COLUMN why TEXT; ALTER TABLE idea ADD COLUMN card_id INTEGER");
     // How it came in ('command' for /idea, 'asked' for an answer to a question for ideas, 'reply' for one to anything else the bot said), and what that message said.
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'how'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN how TEXT NOT NULL DEFAULT 'asked'; ALTER TABLE idea ADD COLUMN post TEXT");
+    // Whether a project takes in everybody, also people who join later: 1 yes, 0 no, empty while nobody has said so. See takesAll() in projects.js.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('project') WHERE name = 'everyone'").get()) this.db.exec('ALTER TABLE project ADD COLUMN everyone INTEGER');
     this.statements = new Map();
   }
 
