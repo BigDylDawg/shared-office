@@ -5,6 +5,7 @@ import { OfficeError, Store, cleanName } from './store.js';
 import { Floor } from './floor.js';
 import { Projects } from './projects.js';
 import { makeServer } from './server.js';
+import { Ideas } from './ideas.js';
 import { Jobs } from './jobs.js';
 import { Pulls } from './pulls.js';
 import { checkedText, mergeText, whyText } from './setup.js';
@@ -49,6 +50,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   const tell = (member, content, buttons) => { if (member?.telegram_id) bot?.trySay(member.telegram_id, content, buttons, { stacked: true }); };
   const pulls = new Pulls({ store, projects, tell, log, get: settings.get, key: settings.mergeKey }); // only the tests set `get`
   const jobs = new Jobs({ store, floor, projects, tell, pulls, workFor: (cardId) => pulls.work(cardId), url: settings.publicUrl, log, giveUpAfter: settings.giveUpAfter });
+  const ideas = jobs.ideas = new Ideas({ store, projects });
   projects.onGitHub = (projectId, card) => pulls.on(projectId, card);
   projects.workOf = (projectId, card) => pulls.pageOf(projectId, card);
   projects.readingOf = (card) => jobs.verdict(card);
@@ -114,7 +116,7 @@ export async function startHub(settings, { log = console.log } = {}) {
       }
       if (!me) return;
       store.setSetting('telegram_username', me.username);
-      bot = new Bot({ store, floor, projects, jobs, pulls, telegram, publicUrl: settings.publicUrl, floorLink: web.floorLink, username: me.username, log });
+      bot = new Bot({ store, floor, projects, jobs, pulls, ideas, telegram, publicUrl: settings.publicUrl, floorLink: web.floorLink, username: me.username, log });
       await bot.sendNews(); // before anyone new can join, so they don't get old news
       log(`The bot is listening as @${me.username}`);
       await bot.setMenus();
@@ -125,7 +127,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   } else log('No Telegram token is set, so the bot is off.');
 
   return {
-    store, floor, projects, jobs, pulls, backups, floorLink: web.floorLink, port: web.server.address().port,
+    store, floor, projects, jobs, pulls, ideas, backups, floorLink: web.floorLink, port: web.server.address().port,
     async stop() {
       stopping.abort();
       backups.stop();

@@ -90,6 +90,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS question (
         id INTEGER PRIMARY KEY, ask TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES member (id), agent TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL,
         options TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','gone')), writing INTEGER, added INTEGER NOT NULL, UNIQUE (member_id, ask));
+      CREATE TABLE IF NOT EXISTS idea (
+        id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES project (id), telegram_id INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, chat_id INTEGER, message_id INTEGER,
+        state TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new','added','no')), added INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reading (
         card_id INTEGER NOT NULL, sha TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('good','unsure','clash')), added INTEGER NOT NULL, PRIMARY KEY (card_id, sha));
     `);

@@ -2,22 +2,26 @@
 //   - Members are known by their Telegram ID number, never by username.
 //   - Anyone else gets no answer at all, unless they arrive with a fresh invite or ask to join from the office's group.
 //   - Nobody gets in until the person who runs the office says yes.
+//   - In the office's group, anyone can reply to a question for ideas. That's the one thing strangers there can do besides asking to join.
 //   - It works in private chats with members and in one group. It leaves any other group.
 import { createHash } from 'node:crypto';
 import { OfficeError, WINGS, cleanName } from './store.js';
 import { boardText } from './projects.js';
 import { NEWS, newsMessage } from './news.js';
-import { COMPUTERS, askWhatText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
+import { ON_BOARD } from './ideas.js';
+import { COMPUTERS, askWhatText, ideaButtons, ideaText, notPassedText, stepText, stepsFor, whichComputer, whyText } from './setup.js';
 
 const WORDS = { working: 'working', idle: 'idle', stuck: 'stuck', asleep: 'asleep', unknown: 'here' };
 const STATUS = { command: 'status', description: 'Who is online, working or stuck' };
 const JOIN = { command: 'join', description: 'Get your invite and setup steps' };
+const IDEA = { command: 'idea', description: 'Suggest something: /idea and your idea' };
 const HELP = { command: 'help', description: 'What I can do' };
 const MEMBER_COMMANDS = [
   STATUS,
   { command: 'waiting', description: 'What is waiting for you, with buttons' },
   { command: 'board', description: 'Cards in a project: /board Trip page' },
   { command: 'floor', description: 'Get a link to the live floor' },
+  { command: 'ideas', description: 'Ask the group for ideas for a project you lead' },
   { command: 'setup', description: 'Connect your computer, step by step' },
   { command: 'name', description: 'Change your name in the office: /name Riley' },
 ];
@@ -46,8 +50,8 @@ export function statusText(floor) {
 }
 
 export class Bot {
-  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, news = NEWS, log = () => {} }) {
-    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, news, log });
+  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, ideas = null, news = NEWS, log = () => {} }) {
+    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, ideas, news, log });
   }
 
   groupId() { const id = this.store.setting('telegram_group'); return id === null ? null : Number(id); }
@@ -82,7 +86,7 @@ export class Bot {
     const quietly = (method, params) => this.telegram(method, params).catch((error) => this.log(error.message));
     await quietly('deleteMyCommands', {});
     for (const m of this.store.members()) await this.setMenu(m);
-    if (this.groupId() !== null) await quietly('setMyCommands', { commands: [JOIN, STATUS, HELP], scope: { type: 'chat', chat_id: this.groupId() } });
+    if (this.groupId() !== null) await quietly('setMyCommands', { commands: [JOIN, IDEA, STATUS, HELP], scope: { type: 'chat', chat_id: this.groupId() } });
   }
   async setMenu(m) {
     if (!m.telegram_id) return;
@@ -123,6 +127,8 @@ export class Bot {
       this.store.setSetting('telegram_group', moved[1]);
       return this.setMenus();
     }
+    const forIdeas = this.ideas && from && !from.is_bot && chat.id === this.groupId() && message.reply_to_message ? this.ideas.about(chat.id, message.reply_to_message.message_id) : null;
+    if (forIdeas && !text?.startsWith('/')) return this.onIdea(message, forIdeas, text ?? message.caption ?? '');
     if (!text || !from || from.is_bot) return;
     const isPrivate = chat.type === 'private';
     if (!isPrivate && chat.id !== this.groupId()) return;
@@ -131,6 +137,7 @@ export class Bot {
     if (match?.[2] && match[2].toLowerCase() !== this.username?.toLowerCase()) return; // meant for another bot
     if (isPrivate && command === 'start') return this.onStart(from, words);
 
+    if (!isPrivate && command === 'idea') { const p = forIdeas ?? this.ideas?.newest(); if (p) return this.onIdea(message, p, words); }
     if (!isPrivate && (['join', 'setup', 'code', 'start'].includes(command) || (!match && this.isNamedIn(text)))) return this.say(chat.id, JOIN_TEXT, JOIN_BUTTON);
     const member = this.store.memberByTelegram(from.id);
     if (!member) { // strangers get silence, unless they came from the group and are picking a name
@@ -139,8 +146,8 @@ export class Bot {
     }
     if (!isPrivate) {
       if (command === 'status') await this.say(chat.id, statusText(this.floor.snapshot()));
-      else if (command === 'help') await this.say(chat.id, 'Here I answer /status and /join. For everything else, message me privately.');
-      else if (['invite', 'remove', 'floor', 'board', 'name', 'tailscale'].includes(command)) await this.say(chat.id, 'Send me that in our private chat, so nobody else sees the answer.');
+      else if (command === 'help') await this.say(chat.id, 'Here I answer /status and /join, and I take your ideas with /idea. For everything else, message me privately.');
+      else if (['invite', 'remove', 'floor', 'board', 'name', 'tailscale', 'ideas'].includes(command)) await this.say(chat.id, 'Send me that in our private chat, so nobody else sees the answer.');
       return;
     }
     const admin = member.role === 'admin', about = this.jobs?.takeWriting(member) ?? null; // any command calls it off
@@ -154,6 +161,8 @@ export class Bot {
     if (command === 'status') return this.say(chat.id, statusText(this.floor.snapshot()));
     if (command === 'floor') return this.say(chat.id, `Your link to the live floor. It works once, for 10 minutes:\n${this.floorLink(member.id)}`);
     if (command === 'waiting') return this.onWaiting(chat.id, member);
+    if (command === 'ideas') return this.onAskIdeas(chat.id, member);
+    if (command === 'idea') return this.say(chat.id, `Send /idea and your idea in the group, or add a card on the Board yourself. /floor gives you a link.`);
     if (command === 'board') return this.onBoard(chat.id, member, words);
     if (['setup', 'join', 'code'].includes(command)) return this.askComputer(chat.id); // it was called /code at first
     if (command === 'name') return this.onRename(chat.id, member, words);
@@ -176,6 +185,36 @@ export class Bot {
     const others = this.projects.view(member).flatMap((p) => p.cards.filter((c) => c.yours && c.state !== 'done').map((c) => `- ${c.title}: ${c.next?.text ?? ''}`));
     return this.say(chatId, `Nothing is waiting for you.${others.length ? `\n\nYour cards:\n${others.join('\n')}` : ''}`);
   }
+  /** Somebody in the group has an idea. The answer is a mark on their message, and words only if something is wrong. */
+  async onIdea({ chat, from, message_id }, p, text) {
+    const answer = (words) => this.telegram('sendMessage', { chat_id: chat.id, text: words, reply_parameters: { message_id, allow_sending_without_reply: true } }).catch((error) => this.log(error.message));
+    if (!text.trim()) return answer(`Write your idea for ${p.name} after it, like this: /idea and then what you'd like.`);
+    const { mark, idea, why } = this.ideas.take(p, { member: this.store.memberByTelegram(from.id), from, text, chatId: chat.id, messageId: message_id });
+    if (why) return answer(why);
+    if (!await this.mark(chat.id, message_id, mark)) await answer(mark === ON_BOARD ? "Thanks. It's on the Board." : `Thanks. ${this.projects.nameOf(p.lead_id)} will have a look.`);
+    const lead = idea && this.store.member(p.lead_id);
+    if (lead?.telegram_id) await this.trySay(lead.telegram_id, ideaText(idea), ideaButtons(idea), { stacked: true });
+  }
+  /** Puts a mark on a message. Some groups don't allow that, and then it answers false. */
+  async mark(chatId, messageId, emoji) {
+    try { await this.telegram('setMessageReaction', { chat_id: chatId, message_id: messageId, reaction: [{ type: 'emoji', emoji }] }); return true; } catch (error) { this.log(error.message); return false; }
+  }
+  /** Whoever leads a project asks the group. Everyone there sees the project's name, so it always takes a tap. */
+  onAskIdeas(chatId, member) {
+    const led = this.ideas?.led(member) ?? [];
+    if (this.groupId() === null) return this.say(chatId, "I'm not in a group yet.");
+    if (!led.length) return this.say(chatId, "You don't lead a project. Whoever leads one can ask the group about it.");
+    return this.say(chatId, `Which project should I ask the group about? Everyone there sees its name, and can reply with ideas.`, led.slice(0, 8).map((p) => [p.name, `ideas:ask:${p.id}`]), { stacked: true });
+  }
+  /** Asks the group about one project. */
+  async askGroup(member, projectId) {
+    const p = this.ideas.led(member).find((x) => x.id === projectId), group = this.groupId();
+    if (!p || group === null) return false;
+    const { message_id } = await this.say(group, this.ideas.askText(p));
+    this.ideas.asked(p.id, group, message_id);
+    return true;
+  }
+
   onBoard(chatId, member, words) {
     const mine = this.projects.view(member);
     if (!mine.length) return this.say(chatId, "You're not in any projects yet. You can start one on the Board page: send /floor for a link.");
@@ -337,7 +376,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -374,6 +413,17 @@ export class Bot {
         const { going, why } = this.jobs.answerQuestion(member, id, { choice: Number(kind) });
         await note(going ? `Telling ${going}.` : undefined);
         return why ? this.trySay(chat.id, whyText(why, this.publicUrl)) : keep(() => false);
+      }
+      if (what === 'ideas') {
+        const asked = kind === 'ask' && await this.askGroup(member, id);
+        await note(asked ? 'Done. I asked the group.' : 'Only whoever leads a project can ask about it.'); return asked ? keep(() => false) : undefined;
+      }
+      if (what === 'idea') {
+        const idea = this.ideas.answer(member, id, kind === 'yes');
+        if (!idea) { await note('That was already answered.'); return keep(() => false); }
+        await note(idea.title ? "It's on the Board." : 'OK.');
+        if (idea.title && idea.message_id) await this.mark(idea.chat_id, idea.message_id, ON_BOARD);
+        return keep(() => false);
       }
       if (what === 'waiting') { await note(); await this.onWaiting(chat.id, member); return keep(() => false); }
       if (what === 'ask') {

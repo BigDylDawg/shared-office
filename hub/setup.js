@@ -172,6 +172,9 @@ export const notAskedText = ({ agent, title, said, why, url }) => (why === 'gone
 export const twoProgramsText = ({ old, newest }) => message(`Two office programs are running on your computer: ${old} and ${newest}. I only listen to the newest one, so nothing goes wrong. When you're there, close the window with the old one. It says "Office link running", and Ctrl+C stops it.`);
 export const freeText = ({ title, project, first }) => message(`"${title}" in ${project} can start now, because ${first.length > 1 ? 'the cards it waited for are' : `"${first[0].title}" is`} finished. Nobody has it yet.`);
 export const waitingText = (n) => message(`${n === 1 ? 'Something has' : `${n} things have`} been waiting for you for a while.`);
+/** An idea from the group that isn't on the Board yet, for whoever leads the project. */
+export const ideaText = ({ name, project, text }) => message(`${name} has an idea for ${project}:\n\n${text}`);
+export const ideaButtons = ({ id }) => [['Put it on the Board', `idea:yes:${id}`], ['No', `idea:no:${id}`]];
 export const remindText = (cards) => message(`${cards.length === 1 ? 'A card is' : `${cards.length} cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c) => `- ${c.title} (${c.owner ?? 'nobody'}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nTap one to see what it does and say if it looks good. One person checking each card is enough.`);
 export const catchUpText = (many) => `Your office program can now bring your agent's plans here. You have ${many === 1 ? 'a card' : `${many} cards`} from before that. If your agent hasn't started, tap to get the plan. Then you can OK it from here.`;
 

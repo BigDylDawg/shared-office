@@ -80,6 +80,9 @@ export const NEWS = [
     'Where someone is tells you what they do: at the desk is working, by the coffee is idle, in line at the hub is stuck. A red mark on a wing\'s sign means an agent there needs its owner.',
     "There's nothing to install or update for this.",
   ] },
+  { id: 13, items: [
+    'You can ask the group for ideas for a project you lead: send me /ideas. People answer by replying to my message, and what they suggest becomes cards on the Board.',
+  ] },
 ];
 
 /** A message ready to send. `lead` goes in front of it. */
