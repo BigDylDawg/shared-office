@@ -16,7 +16,7 @@ test('a new file in the folder is served by its exact name, and nothing else is'
 
 test('the real pages are all there, and their neighbours are not', async (t) => {
   const { url } = await testHub(t), get = async (path) => { const r = await fetch(url + path); return [r.status, r.headers.get('content-type')]; };
-  for (const [path, type] of [['/', /html/], ['/board', /html/], ['/enter', /html/], ['/floor.js', /javascript/], ['/art.js', /javascript/], ['/style.css', /css/], ['/fonts/atkinson-400.woff2', /woff2/], ['/office.mjs', /javascript/]]) { const [status, is] = await get(path); assert.equal(status, 200, path); assert.match(is, type); }
+  for (const [path, type] of [['/', /html/], ['/board', /html/], ['/enter', /html/], ['/floor.js', /javascript/], ['/scene/scene.js', /javascript/], ['/scene/wings/one.js', /javascript/], ['/style.css', /css/], ['/fonts/atkinson-400.woff2', /woff2/], ['/office.mjs', /javascript/]]) { const [status, is] = await get(path); assert.equal(status, 200, path); assert.match(is, type); }
   for (const path of ['/index.html', '/board.html', '/fonts/OFL-Atkinson.txt', '/fonts/', '/server.js', '/..%2fserver.js', '/public/floor.js', '/FLOOR.JS', '/constructor']) assert.equal((await get(path))[0], 404, path);
 });
 

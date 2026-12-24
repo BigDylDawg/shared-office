@@ -1,4 +1,4 @@
-import { WINGS } from '/art.js';
+import { WINGS } from '/scene/wings.js';
 import { $, ask, connect, el } from '/live.js';
 
 // What's being worked on comes first. A group with no cards isn't drawn.

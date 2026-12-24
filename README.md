@@ -35,11 +35,27 @@ npm test                 # everything, in about half a minute
 
 Pictures need Chrome, Chromium or Edge. They come from a pretend office with a bit of everything: busy, idle, stuck, asleep, long names and someone who is away. The tests use stand-ins for Telegram and GitHub, so they never reach the real ones.
 
+## Change how the Floor looks
+
+The picture is drawn by our own code in `hub/public/scene/`. Each part has its own file, so two people can change two things without getting in each other's way:
+
+| To change | Open |
+| --- | --- |
+| Your own wing: its colours, its rug and the things in it | `wings/one.js` to `wings/five.js` |
+| The low walls, the coffee corner, the board, the copier, the hub's desk, the room | `places/` |
+| What people look like, what they wear and how they stand | `people.js` |
+| A desk, a plant, the pigeon | `desk.js`, `props.js` |
+| Where everything stands | `layout.js` |
+| Where agents go for each state | `seating.js` |
+| Who walks where, and when | `wander()` in `scene.js` |
+
+Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run picture floor` is twice as sharp, for small things. Names are painted last and always fit, so nothing you add can cover one.
+
 ## Which file does what
 
 | Where | What it does |
 | --- | --- |
-| `hub/public/` | The pages. `floor.js` fills the Floor, `art.js` draws it, `board.js` is the Board, `style.css` is the look. Every file you add here is served by its own name |
+| `hub/public/` | The pages. `floor.js` fills the Floor, `scene/` draws it, `board.js` is the Board, `style.css` is the look. Every file you add here is served by its own name |
 | `hub/bot.js`, `hub/setup.js`, `hub/news.js` | The Telegram bot, what it says, and the news it sends when a new version goes live |
 | `hub/projects.js`, `hub/next.js` | Projects and cards, and the line on each card that says what happens next |
 | `hub/jobs.js`, `hub/pulls.js` | What goes to someone's agent or chat, and what the hub sees and merges on GitHub |
