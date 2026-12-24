@@ -223,6 +223,6 @@ case "$command" in
     say "Unlocked for ${hours}h, for $server only. To stop sooner: ./manage lock" ;;
   lock) if unlocked; then SSH_AUTH_SOCK=$socket ssh-add -q -D; fi; say "Locked. The next deploy will ask for your passphrase." ;;
   office) hub ;;
-  start|telegram|add|code|floor|list|remove|backups|copy) running || fail "The hub isn't running. Start it with: ./manage up"; hub "$command" "$@" ;;
+  start|telegram|add|code|floor|list|remove|forget|backups|copy) running || fail "The hub isn't running. Start it with: ./manage up"; hub "$command" "$@" ;;
   *) help >&2; exit 1 ;;
 esac
