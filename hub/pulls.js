@@ -5,14 +5,14 @@
 // the first time, the bot asks them if it's theirs. After that it knows their GitHub name, and nobody else's work counts for their cards.
 //
 // With a key from whoever runs the office, it can also merge. The key is used for that and nothing else,
-// only in projects its owner leads, and only when they tap the button for the exact version they were shown.
+// only in projects its owner leads, and only when they tap the button for the exact version they were shown. Releasing one is a merge too (release.js).
 import { cleanLines, cleanText } from './store.js';
 
 const EVERY = 120_000; // GitHub allows 60 looks an hour without an account. This uses 30 however many projects there are, and leaves the rest for tests and checking.
 const TESTS_WITHIN = 10 * 60_000; // after this, work is shown even if its tests never finished
 const MOST = 120_000; // letters of changes handed to someone's Claude
 const LOGIN = /^[a-z\d-]{1,39}(\[bot\])?$/;
-const REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
+export const REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
 
 /** Whether the office can see this project's work for itself. */
 export const watched = (repo) => REPO.test(repo ?? '');
@@ -152,12 +152,16 @@ export class Pulls {
   /** How the project's own tests went for exactly this version: passed, failed, running, waiting (someone has to allow them), none, or unknown. */
   async tests(url, sha) {
     const [, repo] = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(url) ?? [];
+    return this.testsOf(repo, sha);
+  }
+  /** `event` is what started them: 'pull_request' for work that isn't in yet, 'push' for what is. */
+  async testsOf(repo, sha, event = 'pull_request') {
     if (!repo || !sha || this.store.now() < this.quietUntil) return 'unknown';
     try {
-      const res = await this.get(`https://api.github.com/repos/${repo}/actions/runs?head_sha=${sha}&event=pull_request&per_page=50`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'shared-office' }, signal: AbortSignal.timeout(10_000) });
+      const res = await this.get(`https://api.github.com/repos/${repo}/actions/runs?head_sha=${sha}&event=${event}&per_page=50`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'shared-office' }, signal: AbortSignal.timeout(10_000) });
       if (!res.ok) return 'unknown';
       const newest = new Map(); // one for each set of tests, because a set can run more than once
-      for (const r of (await res.json()).workflow_runs ?? []) if (r.head_sha === sha && r.event === 'pull_request' && !(newest.get(r.workflow_id)?.id > r.id)) newest.set(r.workflow_id, r);
+      for (const r of (await res.json()).workflow_runs ?? []) if (r.head_sha === sha && r.event === event && !(newest.get(r.workflow_id)?.id > r.id)) newest.set(r.workflow_id, r);
       const all = [...newest.values()], has = (...ends) => all.some((r) => ends.includes(r.conclusion));
       if (!all.length) return 'none';
       if (has('failure', 'timed_out', 'startup_failure', 'cancelled', 'stale')) return 'failed';
@@ -189,6 +193,22 @@ export class Pulls {
       if (now?.mergeable === true || now?.mergeable === null) return 'again';
     }
     return res.ok ? 'merged' : { 401: 'expired', 403: 'refused', 404: 'refused', 405: 'clash', 409: 'changed' }[res.status] ?? 'silent';
+  }
+  /** Something public about a repo, without the key. Null if it isn't there. */
+  async read(path) {
+    const res = await this.get(`https://api.github.com/repos/${path}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'shared-office' }, signal: AbortSignal.timeout(15_000), redirect: 'error' });
+    if (res.status === 403 || res.status === 429) this.quietUntil = this.store.now() + 20 * 60_000;
+    return res.ok ? res.json() : null;
+  }
+  /** Merges exactly this version into another branch. Says how it went in one word, like `merge`. */
+  async mergeInto(repo, { base, head, message }) {
+    try {
+      const res = await this.get(`https://api.github.com/repos/${repo}/merges`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000), body: JSON.stringify({ base, head, commit_message: message }),
+        headers: { Authorization: `Bearer ${this.key}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'shared-office' },
+      });
+      return res.ok ? 'merged' : { 401: 'expired', 403: 'refused', 404: 'refused', 409: 'clash', 422: 'refused' }[res.status] ?? 'silent';
+    } catch { return 'silent'; }
   }
   /** Whether the key works for the projects its owner leads. It asks to merge a version that can't exist, so nothing is ever merged. */
   async tryKey() {

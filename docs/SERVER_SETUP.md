@@ -214,6 +214,7 @@ Without this, the bot sends you a link when a card's work is ready to merge. Wit
 2. On the server, run `./manage github` and paste the key. It is kept in `.env`, like the bot's token, and never shown.
 
 - It only works in projects that an admin of the office leads. The lead can merge any card there. Others can only merge their own card, and only the version that Claude or a friend approved. To keep merging to yourself, turn on **Only the lead adds work** for that project on the Board, under Manage this project.
+- It also puts a finished version from a branch such as `test` into `main`, in projects that work that way. Only the lead gets that button.
 - The button is for the exact version you were shown. If the work changes after that, nothing is merged and you're shown the new one.
 - Anyone who got into the server could use the key to change that one project on GitHub, so keep it to one project and let it run out. The bot tells you when it stops working.
 - `./manage github off` takes the key away. Delete it on GitHub too.

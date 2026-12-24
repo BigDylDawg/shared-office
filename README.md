@@ -59,6 +59,7 @@ Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run
 | `hub/bot.js`, `hub/setup.js`, `hub/news.js` | The Telegram bot, what it says, and the news it sends when a new version goes live |
 | `hub/ideas.js` | Ideas from the group, how each one finds its project, and how it becomes a card |
 | `hub/projects.js`, `hub/next.js` | Projects and cards, and the line on each card that says what happens next |
+| `hub/help.js`, `hub/release.js` | Offering help when every card is taken, and asking when a new version can go out |
 | `hub/jobs.js`, `hub/pulls.js` | What goes to someone's agent or chat, and what the hub sees and merges on GitHub |
 | `hub/server.js`, `hub/floor.js`, `hub/store.js` | The web side, who is online, and the data |
 | `link/office.mjs` | The office program. One file that each friend runs beside their app. It has to work on Node 20 |
