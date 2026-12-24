@@ -49,7 +49,7 @@ The picture is drawn by our own code in `hub/public/scene/`. Each part has its o
 | Where agents go for each state | `seating.js` |
 | Who walks where, and when | `wander()` in `scene.js` |
 
-Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run picture floor` is twice as sharp, for small things. Names are painted last and always fit, so nothing you add can cover one.
+Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run picture floor` is twice as sharp, for small things. Names are painted last and always fit, so nothing you add can cover one. A mistake in your wing stays in your wing, and `npm run picture` and the tests tell you about it.
 
 ## Which file does what
 
