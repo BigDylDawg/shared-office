@@ -24,10 +24,18 @@ function cleanRepo(text) {
   return url.href.slice(0, 300);
 }
 
-/** A project's name from a card's title, cut at a word. */
+const LONGEST = 80; // letters in a project's name
+/** A project's name from a card's title. It's only cut if it has to be, and then at a word. */
 export function nameFrom(title) {
   const all = cleanName(title, 120);
-  return all.length <= 40 ? all : all.slice(0, 41).replace(/\s+\S*$/u, '').slice(0, 40).replace(/[\s,;:.!?-]+$/u, '');
+  return all.length <= LONGEST ? all : all.slice(0, LONGEST + 1).replace(/\s+\S*$/u, '').slice(0, LONGEST).replace(/[\s,;:.!?-]+$/u, '');
+}
+/** What someone typed. A name that is too long is said to be, and never cut without a word. */
+function typedName(name) {
+  const title = cleanName(name, 500);
+  if (!title) throw new OfficeError('Give the project a name.');
+  if (title.length > LONGEST) throw new OfficeError(`That name is too long. It has ${title.length} letters, and ${LONGEST} is the most.`);
+  return title;
 }
 
 /** Emits 'change' with the ids of the members allowed to know about it. */
@@ -78,7 +86,7 @@ export class Projects extends EventEmitter {
     });
   }
   byName(me, name) {
-    const wanted = cleanName(name, 40).toLowerCase(), all = this.mine(me);
+    const wanted = cleanName(name, LONGEST).toLowerCase(), all = this.mine(me);
     return all.find((p) => p.name.toLowerCase() === wanted) ?? (wanted ? all.find((p) => p.name.toLowerCase().startsWith(wanted)) : null) ?? null;
   }
 
@@ -103,8 +111,7 @@ export class Projects extends EventEmitter {
 
   // ---- projects
   makeProject(me, { name, kind, repo, people = [] }) {
-    const title = cleanName(name, 40);
-    if (!title) throw new OfficeError('Give the project a name.');
+    const title = typedName(name);
     if (!['code', 'research'].includes(kind)) throw new OfficeError('Pick what kind of project it is.');
     if (this.byName(me, title)?.name.toLowerCase() === title.toLowerCase()) throw new OfficeError(`You already have a project called ${title}.`);
     if (this.mine(me).length >= MAX_PROJECTS) throw new OfficeError('You have too many open projects. Close one first.');
@@ -123,12 +130,18 @@ export class Projects extends EventEmitter {
     return names.map((n) => { const m = this.store.memberByName(n); if (!m) throw new OfficeError('Pick people from the list.'); return m; });
   }
 
-  changeProject(me, id, { action, person, repo, on }) {
+  changeProject(me, id, { action, person, repo, on, name }) {
     if (id === this.shelfId()) throw new OfficeError('This board is for everyone in the office, so it stays as it is.');
     if (action === 'lead') return this.takeLead(me, id);
     const p = this.led(me, id);
     if (action === 'close') {
       this.store.sql('UPDATE project SET closed = ? WHERE id = ?').run(this.store.now(), id);
+      return this.tell(id);
+    }
+    if (action === 'rename') {
+      const title = typedName(name);
+      if (this.mine(me).some((x) => x.id !== id && x.name.toLowerCase() === title.toLowerCase())) throw new OfficeError(`You already have a project called ${title}.`);
+      this.store.sql('UPDATE project SET name = ? WHERE id = ?').run(title, id);
       return this.tell(id);
     }
     if (action === 'repo') { this.store.sql('UPDATE project SET repo = ? WHERE id = ?').run(cleanRepo(repo), id); return this.tell(id); }
@@ -195,7 +208,7 @@ export class Projects extends EventEmitter {
     const { c, p } = this.card(me, id);
     if (p.id !== this.shelfId()) throw new OfficeError('That already is in a project.');
     const kind = this.store.sql('SELECT kind FROM idea WHERE card_id = ?').get(id)?.kind ?? 'code';
-    const made = this.makeProject(me, { name: cleanName(name, 40) || nameFrom(c.title), kind, people: this.store.members().filter((m) => m.id !== me.id).map((m) => m.name) });
+    const made = this.makeProject(me, { name: cleanName(name) ? name : nameFrom(c.title), kind, people: this.store.members().filter((m) => m.id !== me.id).map((m) => m.name) });
     this.put(c, made);
     return made;
   }

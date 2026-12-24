@@ -127,7 +127,7 @@ test('a card nobody has started can move, and the board for new projects stays a
   p.changeCard(dylan, other, { action: 'take', agent: 'Pam' }); assert.throws(() => p.moveCard(dylan, other), /nobody has started/);
   const shelf = p.shelfId(); for (const action of ['close', 'drop', 'add', 'lead', 'repo', 'lead-only']) assert.throws(() => p.changeProject(dylan, shelf, { action, person: 'Rob', on: true }), /for everyone/);
   assert.throws(() => p.startFrom(dylan, wheel), /already is in a project/); assert.equal(p.mine(dylan).at(-1).id, shelf, 'it comes last');
-  const long = add(tess, shelf, 'A great steering wheel that does not fly out of my hands'), made = p.startFrom(tess, long); assert.equal(p.project(tess, made).name, 'A great steering wheel that does not fly');
+  const long = add(tess, shelf, 'A great steering wheel that does not fly out of my hands'), made = p.startFrom(tess, long); assert.equal(p.project(tess, made).name, 'A great steering wheel that does not fly out of my hands');
 });
 
 test('a card keeps every word of a long idea', () => {

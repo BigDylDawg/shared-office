@@ -8,7 +8,7 @@
 // A no counts for everybody for as long as the same person has the card, so nobody is asked twice.
 import { comesAfter, freedBy, inOrder } from './next.js';
 import { OfficeError, cleanLines, cleanText } from './store.js';
-import { helpAskText, helpNoText, helpOfferText, helpPartText, helpSlowText, helpYoursText, partGivenHelp, partOverHelp, splitHelp } from './setup.js';
+import { brief, helpAskText, helpNoText, helpOfferText, helpPartText, helpSlowText, helpYoursText, partGivenHelp, partOverHelp, splitHelp } from './setup.js';
 
 const HOUR = 3600_000, SPLIT_WITHIN = HOUR / 2, SETTLED_AFTER = HOUR / 6;
 const SAID_DONE = /^(all )?(done|finished|complete)\b/i;
@@ -46,7 +46,7 @@ export class Help {
       return inOrder(cards.filter((c) => c.state !== 'done').map((c) => ({ ...c, state: 'todo', was: c })), on).filter((c) => ok.has(c.id)).map((c) => ({ ...c.was, project: p.name, owner: this.name(c.owner_id) }));
     });
   }
-  offerAsk(cards) { return [helpOfferText(cards), cards.slice(0, 5).map((c) => [c.title, `help:offer:${c.id}`])]; }
+  offerAsk(cards) { return [helpOfferText(cards), cards.slice(0, 5).map((c, i) => [brief(c.title, cards.length > 1 ? i + 1 : null), `help:offer:${c.id}`])]; }
   /** Tells people with nothing to do that they can help, at most once a day. */
   offer() {
     const now = this.store.now(), hour = new Date(now).getUTCHours(), free = this.jobs.free();

@@ -1,5 +1,6 @@
 import { $, connect, el } from '/live.js';
 import { borrow, guestSign } from '/scene/layout.js';
+import { fit } from '/scene/names.js';
 import { openScene } from '/scene/scene.js';
 import { WINGS } from '/scene/wings.js';
 
@@ -58,13 +59,21 @@ const scene = openScene($('building'), { space: spare, onPlan(room) {
 const under = (e) => scene.at(e.offsetX / $('building').clientWidth, e.offsetY / $('building').clientHeight); // somebody by the coffee, or in the line
 $('building').onclick = (e) => { const wing = under(e); if (wing !== null) show(wing); };
 $('building').onmousemove = (e) => { $('building').style.cursor = under(e) === null ? '' : 'pointer'; };
+// A note on a wing is never cut off. The letters get smaller first, and when that would be too small to read, only the title stays. The details have the rest.
+const ruler = document.createElement('canvas').getContext('2d'), NOTE = { width: 180, height: 32 / 1.24, size: 12.6 };
+const wide = (text) => { ruler.font = '700 100px "Atkinson Hyperlegible",Verdana,sans-serif'; return ruler.measureText(text).width / 100; };
+function noteOf(said, short, kind) {
+  const all = fit(said, NOTE, wide), { size, lines } = all.size >= 10 ? all : fit(short, NOTE, wide), note = el('span', lines.join('\n'), kind);
+  note.style.fontSize = `calc(var(--unit)*${size})`; note.style.lineHeight = 1.24;
+  return note;
+}
 function writeDoors() {
   floor.wings.forEach((w, i) => {
     const cards = w.name && !away(w) ? current(w) : [], stuck = away(w) ? [] : (w.agents ?? []).filter((a) => a.state === 'stuck');
     const said = stuck.length ? `${stuck[0].name} ${stuck.length > 1 ? `and ${stuck.length - 1} more are` : 'is'} stuck` : cards.length ? `${cards[0].title}: ${nowOf(cards[0], w).text}` : w.name && (away(w) || !w.agents.length) ? lineFor(w) : '';
     const guest = guestIn(w), whose = w.name ?? guest?.name;
     doors[i].hidden = !whose; doors[i].title = whose ? `See what ${whose}'s office is doing` : '';
-    if (doors[i].dataset.said !== said) { doors[i].dataset.said = said; doors[i].replaceChildren(...(said ? [el('span', said, stuck.length ? 'stuck' : '')] : [])); if (said) doors[i].place?.(doors[i].firstChild); }
+    if (doors[i].dataset.said !== said) { doors[i].dataset.said = said; doors[i].replaceChildren(...(said ? [noteOf(said, stuck.length || !cards.length ? said : cards[0].title, stuck.length ? 'stuck' : '')] : [])); if (said) doors[i].place?.(doors[i].firstChild); }
     doors[i].setAttribute('aria-label', `${w.name ? `${w.name}'s wing` : guest ? guestSign(guest) : 'Free wing'}. ${said ? `${said}. ` : ''}See details`);
   });
 }
@@ -168,4 +177,4 @@ new IntersectionObserver(([e]) => { seen = e.isIntersecting; wake(); }).observe(
 new MutationObserver(wake).observe($('notice'), { attributeFilter: ['hidden'] });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && floor) write(); wake(); });
 addEventListener('resize', () => scene.again());
-document.fonts.load('700 20px "Atkinson Hyperlegible"').then(() => scene.again(true));
+document.fonts.load('700 20px "Atkinson Hyperlegible"').then(() => { scene.again(true); for (const door of doors) delete door.dataset.said; if (floor) writeDoors(); }); // the notes are measured with the same letters

@@ -151,3 +151,11 @@ test('over Telegram: /board shows your own projects, only in private', async (t)
   hub.projects.makeProject(dylan, { name: 'Trip', kind: 'code' }); tg.write(d, '/board'); await tg.settled(); assert.match(tg.said(10).at(-1), /Which one\?.*\n\nYour projects: Gift, Trip/);
   tg.write(d, '/board gif'); await tg.settled(); assert.match(tg.said(10).at(-1), /^Gift/);
 });
+
+test('a project keeps the whole name somebody gave it, and its lead can change it', async (t) => {
+  const { hub } = await testHub(t), { store, projects } = hub, [dylan, rob] = ['Dylan', 'Rob'].map((name) => store.addMember({ name, ...(name === 'Dylan' ? { role: 'admin' } : {}) })), name = "A great steering wheel that doesn't fly out of my hands while I'm driving";
+  const idea = (title) => { projects.makeCard(rob, projects.shelf().id, { title }); return store.sql('SELECT id FROM card WHERE title = ?').get(title).id; }, called = (id) => projects.view(rob).find((p) => p.id === id).name;
+  const one = projects.startFrom(rob, idea(name)); assert.equal(called(one), name); const two = projects.startFrom(rob, idea('Second'), { name: `${name} home` }); assert.equal(called(two), `${name} home`);
+  assert.throws(() => projects.startFrom(rob, idea('Third'), { name: `${name} home again` }), /That name is too long\. It has 84 letters, and 80 is the most\./); assert.throws(() => projects.changeProject(rob, one, { action: 'rename', name: 'x'.repeat(81) }), /too long/); assert.throws(() => projects.changeProject(rob, one, { action: 'rename', name: ' ' }), /Give the project a name/);
+  projects.changeProject(rob, one, { action: 'rename', name: 'Wheels' }); assert.equal(called(one), 'Wheels'); assert.throws(() => projects.changeProject(rob, two, { action: 'rename', name: 'wheels' }), /already have a project called wheels/); assert.throws(() => projects.changeProject(dylan, one, { action: 'rename', name: 'Mine' }), /Only the person leading/);
+});
