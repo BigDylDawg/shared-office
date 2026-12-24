@@ -13,7 +13,7 @@ export async function ask(path, body) {
 export function connect({ show, projects }) {
   let source = null, heard = 0, people = null;
   const notice = (text) => { if ($('notice').textContent !== text) $('notice').textContent = text; $('notice').hidden = !text; $('live').classList.toggle('stale', !!text); };
-  const signedOut = () => { source?.close(); source = null; notice(''); $('online').textContent = ''; $('live').hidden = true; $('signed-out').hidden = false; };
+  const signedOut = () => { source?.close(); source = null; notice(''); $('online').textContent = ''; $('live').hidden = true; $('signed-out').hidden = false; document.querySelector('dialog[open]')?.close(); };
   const getProjects = async () => { try { projects((await ask('/api/projects')).projects); } catch (error) { if (error.status === 401) signedOut(); else console.error(error); } };
   const got = ({ floor, now, you }) => {
     const line = `${floor.online} of ${floor.people} online`;
