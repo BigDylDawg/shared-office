@@ -170,7 +170,14 @@ export const saidDoneText = ({ agent, title, project, text }) => message(`${agen
 export const questionText = ({ agent, title, text, options }) => message(`${agent} has a question for you.${title ? `\nAbout: ${title}` : ''}\n\n${text}${options.some((o) => o.detail) ? `\n\n${options.map((o) => `- ${o.label}${o.detail ? `: ${o.detail}` : ''}`).join('\n')}` : ''}`);
 export const notAskedText = ({ agent, title, said, why, url }) => (why === 'gone' ? message(`${agent}'s question about "${title}" was answered in the app or taken back, so I didn't pass on your answer.`) : notPassedText({ agent, title, ok: false, text: said, why, url }));
 export const twoProgramsText = ({ old, newest }) => message(`Two office programs are running on your computer: ${old} and ${newest}. I only listen to the newest one, so nothing goes wrong. When you're there, close the window with the old one. It says "Office link running", and Ctrl+C stops it.`);
-export const freeText = ({ title, project, first }) => message(`"${title}" in ${project} can start now, because ${first.length > 1 ? 'the cards it waited for are' : `"${first[0].title}" is`} finished. Nobody has it yet.`);
+/** Cards that anyone in the project can start now. `away` means their computer isn't on, and `off` that it isn't set to take jobs. */
+export function offerText({ cards, agent = null, away = false, off = false }) {
+  const one = cards.length === 1, where = new Set(cards.map((c) => c.project)).size === 1 ? cards[0].project : null, then = one ? 'Tap it' : 'Tap one';
+  return message(`${one ? 'There is a card' : `There are ${cards.length} cards`} you can take${where ? ` in ${where}` : ''}:\n\n${cards.slice(0, 5).map((c, n) => `${one ? '-' : `${n + 1}.`} ${c.title}${where ? '' : ` (${c.project})`}`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more, on the Board` : ''}\n\n${!one && cards[0].behind ? 'Start at the top if you can. Other cards wait for that one.\n\n' : ''}`,
+    off ? `${then} to take it. Your office program is set not to take jobs, so your agent can't get it by itself yet. To change that, open a new terminal on your computer and paste this. You only do this once:\n`
+      : agent ? `${then} and ${agent} gets it. You see a plan here first, and nothing is built before your OK.` : away ? `${then} to take it. Your agent can start when your computer is on, with the app and the office program open.` : `${then} to take it.`,
+    ...(off ? [run('cd ~', 'node office.mjs jobs on')] : []));
+}
 export const waitingText = (n) => message(`${n === 1 ? 'Something has' : `${n} things have`} been waiting for you for a while.`);
 /** An idea from the group that isn't on the Board yet, for whoever leads the project. */
 export const ideaText = ({ name, project, text, title = null, why = null, fresh = false }) => message(`${name} has an idea for ${fresh ? `a new project${title ? `, "${title}"` : ''}` : project}:\n\n${text}${why ? `\n\nWhy Claude put it there: ${why}` : ''}`);

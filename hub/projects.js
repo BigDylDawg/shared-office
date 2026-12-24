@@ -6,7 +6,7 @@
 //   - One person has a card at a time. If two take it at once, one of them is told no.
 //   - Someone other than the person who did the work has to mark it done. The exceptions are merging your own card
 //     after its tests passed and Claude approved exactly that version, and a card that has nothing to put on GitHub. See jobs.js.
-import { nextStep, nowOn, stepOf, whose } from './next.js';
+import { inOrder, nextStep, nowOn, stepOf, whose } from './next.js';
 import { watched } from './pulls.js';
 import { EventEmitter } from 'node:events';
 import { OfficeError, cleanName, cleanText } from './store.js';
@@ -61,7 +61,7 @@ export class Projects extends EventEmitter {
       return {
         id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1, shelf,
         people: people.map(({ name, wing }) => ({ name, wing })),
-        cards: cards.map((c) => {
+        cards: (shelf ? cards : inOrder(cards, on)).map((c) => {
           const x = plan(c), notes = ['doing', 'checking'].includes(c.state) ? this.store.sql('SELECT text, added FROM progress WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 8').all(c.id, c.owner_id) : [];
           const about = { cards, owner: named(c.owner_id), plan: x, on, read: this.readingOf(c), note: notes[0] ?? null };
           return {

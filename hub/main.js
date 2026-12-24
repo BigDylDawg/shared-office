@@ -47,7 +47,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   const stopping = new AbortController();
   let bot = null, listening = null;
   /** A private message with its buttons one under the other, because an agent's name can be long. */
-  const tell = (member, content, buttons) => { if (member?.telegram_id) bot?.trySay(member.telegram_id, content, buttons, { stacked: true }); };
+  const tell = (member, content, buttons, { quiet = false } = {}) => { if (member?.telegram_id) bot?.trySay(member.telegram_id, content, buttons, { stacked: true, quiet }); };
   const pulls = new Pulls({ store, projects, tell, log, get: settings.get, key: settings.mergeKey }); // only the tests set `get`
   const jobs = new Jobs({ store, floor, projects, tell, pulls, workFor: (cardId) => pulls.work(cardId), url: settings.publicUrl, log, giveUpAfter: settings.giveUpAfter });
   const ideas = jobs.ideas = new Ideas({ store, projects, jobs, url: settings.publicUrl, tell, mark: async (...where) => bot?.mark(...where) ?? false });
@@ -59,7 +59,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   pulls.decides = (cardId) => { const c = store.sql('SELECT * FROM card WHERE id = ?').get(cardId); return Boolean(jobs.selfOf(store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id), c)); };
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
   pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
-  const freeing = setInterval(() => { try { jobs.freed(); jobs.freeCards(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
+  const freeing = setInterval(() => { try { jobs.freed(); if (bot) jobs.offerCards(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
   const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();
   const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m) => bot?.sayToGroup(`${m.name}'s wing is open.`), onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
   try {

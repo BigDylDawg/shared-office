@@ -94,6 +94,12 @@ export const NEWS = [
     'To change something or suggest something, reply to any of my messages in the group. It finds its way to the right project, and Claude leaves out what is just chat.',
     'When your office program is too old for something new, I send you the steps to update it here.',
   ] },
+  { id: 16, items: [
+    "You don't have to look at the Board for work any more. When there are cards you can take, I send them here, and one tap gives a card to your agent.",
+    'Cards are now in the order to take them, here and on the Board. What other cards wait for is at the top.',
+    'I ask whoever has no card at the moment, and whoever has done the most so far comes last. Send /waiting to see the free cards yourself.',
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */
