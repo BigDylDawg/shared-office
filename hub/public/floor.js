@@ -1,3 +1,4 @@
+import { about, ago, away, boardCard, boardList, cardsIn, clock, doneLately, findCard, nowOf } from '/cards.js';
 import { $, connect, el } from '/live.js';
 import { borrow, guestSign } from '/scene/layout.js';
 import { fit } from '/scene/names.js';
@@ -6,15 +7,10 @@ import { WINGS } from '/scene/wings.js';
 
 const STATE = { working: 'Working', idle: 'Idle', stuck: 'Stuck', asleep: 'Asleep', unknown: 'Here' };
 const still = matchMedia('(prefers-reduced-motion: reduce)'), dark = matchMedia('(prefers-color-scheme: dark)');
-let floor = null, ahead = 0, board = null, projects = null, open = null; // `projects` stays null until they have arrived
+let floor = null, board = null, projects = null; // `projects` stays null until they have arrived
+let open = null; // what the panel shows: a wing's number, or 'board'
+let picked = null, lost = false, listAt = 0; // on the board: the card you picked, if it went away while you read it, and how far down the list you were
 
-function ago(time) {
-  const minutes = Math.max(0, Math.round((Date.now() + ahead - time) / 60_000));
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
-  return `${Math.round(minutes / 1440)} days ago`;
-}
 /** Who borrows this wing, because their own is full. */
 const guestIn = (w) => borrow(floor.wings)[w.wing];
 function lineFor(w) {
@@ -28,15 +24,7 @@ function lineFor(w) {
 }
 
 // ---- what they are working on. Only cards from projects you're in ever reach this page
-const big = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-const cardsOf = (w) => (projects ?? []).flatMap((p) => p.cards.filter((c) => c.owner === w.name).map((c) => ({ ...c, project: p.name, projectId: p.id })));
-const away = (w) => (w.computer !== 'online' ? 'on hold until the computer is back' : w.app !== 'open' ? 'on hold until the app is open' : null);
-/** A few words, and when the agent said them. An office that is away, or has nobody working, isn't said to be busy. */
-function nowOf(c, w) {
-  const { text, at, busy, quiet } = c.now;
-  if (busy && c.agent && away(w)) return { text: away(w) };
-  return quiet && !w.agents.some((a) => a.state === 'working') ? { text: quiet } : { text, at };
-}
+const cardsOf = (w) => (projects ?? []).flatMap(cardsIn).filter((c) => c.owner === w.name);
 const current = (w) => cardsOf(w).filter((c) => c.now).sort((a, b) => !!b.now.busy - !!a.now.busy || (b.now.at ?? b.changed) - (a.now.at ?? a.changed));
 /** One line about these cards: the liveliest one, and how many more there are. */
 function glance(cards, w) {
@@ -46,9 +34,9 @@ function glance(cards, w) {
   return line;
 }
 
-// ---- the picture, with a button over each wing and a link over the board
+// ---- the picture, with a button over each wing and one over the board
 const doors = WINGS.map((look, i) => { const door = el('button'); Object.assign(door, { type: 'button', hidden: true, onclick: () => show(floor.wings[i].name ? i : guestIn(floor.wings[i]).wing) }); $('stage').append(door); return door; });
-const toBoard = Object.assign(el('a'), { href: '/board', title: 'Open the Board' }); toBoard.setAttribute('aria-label', 'The shared board. Open the Board'); $('stage').append(toBoard);
+const toBoard = Object.assign(el('button'), { type: 'button', id: 'to-board', title: 'See the cards', onclick: () => showBoard() }); toBoard.setAttribute('aria-label', 'The shared board. See the cards'); $('stage').append(toBoard);
 const spare = () => { const { paddingLeft, paddingRight } = getComputedStyle($('live')); return Math.max(0, $('live').clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)); };
 const scene = openScene($('building'), { space: spare, onPlan(room) {
   const put = (thing, { x, y, w, h }, within = { x: 0, y: 0, w: room.w, h: room.h }) => { for (const [side, n] of [['left', (x - within.x) / within.w], ['top', (y - within.y) / within.h], ['width', w / within.w], ['height', h / within.h]]) thing.style[side] = `${n * 100}%`; };
@@ -78,31 +66,40 @@ function writeDoors() {
   });
 }
 
-const STEPS = ['Plan', 'OK', 'Build', 'Check'];
-const unfolded = new Set(); // cards whose plan is showing
-function about(c, w) {
-  const item = el('article'), now = nowOf(c, w), line = el('p', big(now.text), 'now'), links = el('p'), steps = el('ol', null, 'steps');
-  if (now.at) line.append(el('small', `, ${ago(now.at)}`));
-  steps.setAttribute('aria-label', 'How far it is');
-  (c.agent ? STEPS : STEPS.slice(2)).forEach((word, i, all) => { const n = i + STEPS.length - all.length, step = el('li', word, n < c.step ? 'past' : ''); if (n === c.step) step.setAttribute('aria-current', 'step'); steps.append(step); });
-  item.append(el('h4', c.title), el('small', `Card ${c.number} in ${c.project}${c.agent ? `, with ${c.agent}` : ''}`), line, steps);
-  if (c.next?.you) item.append(el('p', c.next.text, 'you'));
-  const older = c.notes.filter((n) => n.at !== now.at);
-  if (older.length) { const log = el('ul', null, 'log'); log.append(...older.map((n) => { const row = el('li', big(n.text)); row.append(el('small', `, ${ago(n.at)}`)); return row; })); item.append(el('small', 'Before that'), log); }
-  if (c.note) item.append(el('p', `The card asks for: ${c.note}`));
-  if (c.plan) {
-    const fold = el('details'); fold.open = unfolded.has(c.id); fold.append(el('summary', 'The plan you approved'), el('p', c.plan, 'plan'));
-    fold.addEventListener('toggle', () => (fold.open ? unfolded.add(c.id) : unfolded.delete(c.id))); item.append(fold);
-  }
-  const link = (text, href) => Object.assign(el('a', text), { href });
-  if (c.work?.url.startsWith('https://github.com/')) links.append(link('See the work on GitHub', c.work.url), ...(c.work.at ? [el('small', `, changed ${ago(c.work.at)}`)] : []), ' ');
-  links.append(link('Open the Board', `/board#${c.projectId}`)); item.append(links);
-  return item;
+/** Puts the newest in the panel. When nothing changed it stays as it is, so a press or a screen reader isn't interrupted. */
+function fill(parts) {
+  const body = $('detail-body'), fresh = el('div'); fresh.append(...parts);
+  if (fresh.innerHTML === body.innerHTML) return;
+  const at = document.activeElement?.closest?.('#detail-body') ? document.activeElement : null, card = at?.dataset.card, held = at ? [...body.querySelectorAll('a,summary,button')].indexOf(at) : -1, top = $('detail').scrollTop;
+  body.replaceChildren(...fresh.childNodes);
+  if (at) (card ? body.querySelector(`[data-card="${card}"]`) : body.querySelectorAll('a,summary,button')[held])?.focus({ preventScroll: true });
+  if (at && document.activeElement === document.body) $('close-detail').focus({ preventScroll: true }); // what you were on is gone
+  $('detail').scrollTop = top;
+}
+function writeBoard() {
+  const c = picked === null ? null : findCard(projects, picked);
+  if (picked !== null && !c) { picked = null; lost = true; }
+  $('detail').style.setProperty('--wing', '#a56a50'); $('detail-name').textContent = 'The shared board'; // the frame of the one in the picture
+  fill(c ? boardCard(c, floor.wings, () => pick(null)) : [...(lost ? [el('p', "That card isn't on your Board any more.")] : []), ...boardList(projects, floor.wings, pick)]);
+}
+/** Opens a card in the same panel, or with null goes back to where you were in the list. */
+function pick(id) {
+  const from = picked;
+  if (id !== null) listAt = $('detail').scrollTop;
+  picked = id; lost = false; writeBoard();
+  $('detail-body').querySelector(id === null ? `[data-card="${from}"]` : '.back')?.focus({ preventScroll: true });
+  $('detail').scrollTop = id === null ? listAt : 0;
+}
+function showBoard() {
+  open = 'board'; picked = null; lost = false; writeBoard();
+  if (!$('detail').open) $('detail').showModal();
+  $('detail').scrollTop = 0;
 }
 function writeDetail() {
+  if (open === 'board') return writeBoard();
   const w = floor?.wings[open];
   if (!w?.name) { if ($('detail').open) $('detail').close(); return; }
-  const body = $('detail-body'), all = cardsOf(w), now = current(w), waiting = all.filter((c) => c.state === 'checking' && !c.now), done = all.filter((c) => c.state === 'done').sort((a, b) => b.changed - a.changed).slice(0, 3), parts = [], held = document.activeElement?.closest?.('#detail-body') ? [...body.querySelectorAll('a,summary')].indexOf(document.activeElement) : -1, top = $('detail').scrollTop;
+  const all = cardsOf(w), now = current(w), waiting = all.filter((c) => c.state === 'checking' && !c.now), done = doneLately(all), parts = [];
   const list = (cards, text) => { const x = el('ul', null, 'short'); x.append(...cards.map((c) => { const row = el('li'); row.append(el('b', c.title), el('small', ` ${text(c)}`)); return row; })); return x; };
   $('detail').style.setProperty('--wing', WINGS[open].a); $('detail-name').textContent = `${w.name}'s wing`;
   if (w.agents?.length) { const who = el('ul', null, 'agents'); who.append(...w.agents.map((a) => { const row = el('li'); row.append(`${a.name}: `, el('em', STATE[a.state] ?? '', a.state)); return row; })); parts.push(who); } else parts.push(el('p', lineFor(w)));
@@ -113,8 +110,7 @@ function writeDetail() {
   else parts.push(el('p', w.agents?.some((a) => a.state === 'working') ? "Someone here is working, but not on a card you can see. The office only knows about cards on the Board." : `No card in progress${projects.length ? '' : '. You see cards here once you join a project'}.`));
   if (waiting.length) parts.push(el('h3', 'Waiting for a check'), list(waiting, (c) => c.next?.text ?? ''));
   if (done.length) parts.push(el('h3', 'Finished lately'), list(done, (c) => `${c.project}, ${ago(c.changed)}`));
-  body.replaceChildren(...parts); $('detail').scrollTop = top;
-  if (held >= 0) body.querySelectorAll('a,summary')[held]?.focus();
+  fill(parts);
 }
 function show(i) {
   open = i; writeDetail();
@@ -123,7 +119,7 @@ function show(i) {
 }
 $('close-detail').onclick = () => $('detail').close();
 $('detail').addEventListener('click', (e) => { if (e.target === $('detail')) $('detail').close(); }); // the dark part around it
-$('detail').addEventListener('close', () => { open = null; history.replaceState(null, '', location.pathname); });
+$('detail').addEventListener('close', () => { if ($('detail').open) return; /* this comes a little late, and it can be open again by then */ open = null; history.replaceState(null, '', location.pathname); });
 /** A link like /#rob opens that wing. */
 function follow() { const name = decodeURIComponent(location.hash.slice(1)), i = name ? floor.wings.findIndex((w) => w.name?.toLowerCase() === name) : -1; if (i >= 0 && open !== i) show(i); }
 
@@ -156,7 +152,7 @@ function writeList() {
 
 const draw = () => scene.show({ wings: floor.wings, board });
 connect({
-  show(now) { ({ floor, ahead } = now); document.title = `${now.line} · ${floor.office}`; write(); follow(); draw(); },
+  show(now) { ({ floor } = now); clock.ahead = now.ahead; document.title = `${now.line} · ${floor.office}`; write(); follow(); draw(); },
   projects(list) {
     projects = list; if (floor) write();
     list = list.filter((p) => !p.shelf); // ideas aren't work yet

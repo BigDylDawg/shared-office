@@ -1,4 +1,5 @@
 import { WINGS } from '/scene/wings.js';
+import { whose } from '/cards.js';
 import { $, ask, connect, el } from '/live.js';
 
 // What's being worked on comes first. A group with no cards isn't drawn.
@@ -14,8 +15,6 @@ const BLOCKED = { // why a job can't go straight to your agent
   noclaude: 'I can’t find Claude Code on your computer. The bot has sent you what to check.',
   none: 'You haven’t connected a computer yet. Send /setup to the office bot in Telegram.',
 };
-/** "Rob's Michael", but not "Rob's Rob's Michael" when the agent already has their name in it. */
-const whose = (owner, agent) => (agent.toLowerCase().startsWith(owner.toLowerCase()) ? agent : `${owner}'s ${agent}`);
 const unfolded = new Set(); // ids of cards whose details are showing in full
 let you = null, wings = [], projects = null, chosen = Number(location.hash.slice(1)) || null, moving = null; // `moving` is the card whose list of projects is open
 

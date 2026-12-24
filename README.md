@@ -55,7 +55,7 @@ Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run
 
 | Where | What it does |
 | --- | --- |
-| `hub/public/` | The pages. `floor.js` fills the Floor, `scene/` draws it, `board.js` is the Board, `style.css` is the look. Every file you add here is served by its own name |
+| `hub/public/` | The pages. `floor.js` fills the Floor, `scene/` draws it, `cards.js` is how cards look there, `board.js` is the Board, `style.css` is the look. Every file you add here is served by its own name |
 | `hub/bot.js`, `hub/setup.js`, `hub/news.js` | The Telegram bot, what it says, and the news it sends when a new version goes live |
 | `hub/ideas.js` | Ideas from the group, how each one finds its project, and how it becomes a card |
 | `hub/projects.js`, `hub/next.js` | Projects and cards, and the line on each card that says what happens next |
