@@ -119,6 +119,10 @@ export const NEWS = [
     "When an agent says its card is done, I ask whoever has the card if that's right. Now I also do that in projects that aren't on GitHub.",
     "There's nothing to install or update for this.",
   ] },
+  { id: 21, items: [
+    'I now offer free cards to everybody who can do them, also when you already have a card in Doing. Take as many as you like.',
+    'A project that has everybody in it now adds people who join the office by itself. Whoever leads a project can change that on the Board, under Manage this project.',
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */
@@ -133,8 +137,10 @@ export function outdatedMessage({ has, newest, url, again = false }) {
   return message(`${again ? 'Your office program is still an old one' : 'There is a newer office program for your computer'}. You have ${has}, and the newest is ${newest}.${gets.length ? ` With it:\n\n${gets.join('\n')}` : ''}\n\nPress Ctrl+C in every window where it runs, then paste this in one of them. If it asks a question, yes turns the new part on:\n`, update(url), again ? "\nI won't remind you about this one again." : '');
 }
 
-/** A message ready to send. `lead` goes in front of it. */
+const FITS = 2800; // letters. Telegram takes 4096, and the steps to update and who got it have to fit too
+/** A message ready to send. `lead` goes in front of it. An office that is far behind hears the newest, as much as fits. */
 export function newsMessage(entries, url = '', lead = '') {
   const last = entries.findLast((e) => e.then), then = last ? ['\n\n', ...last.then.map((part) => (part === UPDATE ? update(url) : part))] : []; // two sets of the same steps would only confuse
-  return message(`${lead}New in the office:\n\n${entries.flatMap((e) => e.items).map((i) => `- ${i}`).join('\n')}`, ...then);
+  const all = entries.flatMap((e) => e.items).map((i) => `- ${i}`), from = all.findLastIndex((_, i) => all.slice(i).join('\n').length > FITS) + 1;
+  return message(`${lead}New in the office:\n\n${all.slice(from).join('\n')}`, ...then);
 }

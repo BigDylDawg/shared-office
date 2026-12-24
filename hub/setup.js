@@ -88,12 +88,18 @@ export function whyText(why, url) {
 const joined = (a, b) => ({ text: a.text + b.text, entities: [...a.entities, ...b.entities.map((e) => ({ ...e, offset: e.offset + a.text.length }))] });
 
 /** Sent to someone added to a project. Their agent does the setting up. */
-export function addedText({ by, project, repo }) {
-  const start = by ? `${by} added you to ${project}.` : `Getting set up for ${project}.`;
+export function addedText({ by, project, repo, everybody = false }) {
+  const start = by ? `${by} added you to ${project}.` : everybody ? `You're in ${project} now, like everybody in the office.` : `Getting set up for ${project}.`;
   if (!repo) return message(`${start} Send /board ${project} to see it.`);
   return message(`${start}\n\nTo get set up, tap the button. Or copy this to Michael, or whichever agent you use:\n`, run(`Set me up to work on ${project}: ${repo}`, addedText.ask),
     `\nTo see the jobs, send /board ${project}. To take one, send /floor and open the Board.`);
 }
+/** "A, B and C" */
+export const listed = (names) => (names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+/** To whoever leads a project that just got the people who weren't in it yet. */
+export const everybodyInText = ({ project, names }) => message(`${listed(names)} ${names.length === 1 ? 'is' : 'are'} in ${project} now. Everybody else already was. From now on, people who join the office are added to it by themselves.\n\nTo change that, open the Board and look under Manage this project.`);
+/** Once a new friend's computer is connected, for the projects they are in already. */
+export const setUpText = (projects) => message(projects.length === 1 ? `Your computer is connected, so you can get set up for ${projects[0]}. Tap the button, and your agent does the rest.` : `Your computer is connected, so you can get set up for the projects you're in: ${listed(projects)}. Tap a button, and your agent does the rest.`);
 addedText.ask = 'Read START.md there and follow the part for agents. Ask me before you install anything.';
 
 const TESTS = {

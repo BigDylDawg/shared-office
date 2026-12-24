@@ -3,6 +3,7 @@
 // The rules:
 //   - Only a project's members can see it. To everyone else, Dylan included, it doesn't exist.
 //   - Whoever makes a project leads it. The lead adds and removes people, and can close it.
+//   - A project that has everybody in it takes in new people by itself. The lead can switch that on or off.
 //   - One person has a card at a time. If two take it at once, one of them is told no.
 //   - Someone other than the person who did the work has to mark it done. The exceptions are merging your own card
 //     after its tests passed and Claude approved exactly that version, and a card that has nothing to put on GitHub. See jobs.js.
@@ -68,7 +69,7 @@ export class Projects extends EventEmitter {
       const lead = people.find((m) => m.id === p.lead_id) ?? null, on = (c) => this.onGitHub(p.id, c);
       const plan = (c) => (c.state === 'doing' ? this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, c.owner_id) : null);
       return {
-        id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1, shelf,
+        id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1, everybody: this.takesAll(p), shelf,
         people: people.map(({ name, wing }) => ({ name, wing })),
         cards: (shelf ? cards : inOrder(cards, on)).map((c) => {
           const x = plan(c), notes = ['doing', 'checking'].includes(c.state) ? this.store.sql('SELECT text, added FROM progress WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 8').all(c.id, c.owner_id) : [];
@@ -109,15 +110,41 @@ export class Projects extends EventEmitter {
   nameOf(memberId) { return memberId === null ? null : this.store.sql('SELECT name FROM member WHERE id = ?').get(memberId)?.name ?? null; }
   tell(projectId, also = []) { this.emit('change', new Set([...this.people(projectId).map((m) => m.id), ...also])); }
 
+  // ---- who is in which project
+  /** Does this project take in people who join the office? If its lead never said so, it does when everybody is in it. `but` is someone who only just came. */
+  takesAll(p, but = null) {
+    if (p.id === this.shelfId()) return false; // everyone sees that one anyway
+    if (p.everyone !== null) return p.everyone === 1;
+    const inIt = new Set(this.people(p.id).map((m) => m.id)), all = this.store.members().filter((m) => m.id !== but);
+    return all.length > 1 && all.every((m) => inIt.has(m.id));
+  }
+  putIn(p, members) { for (const m of members) this.store.sql('INSERT OR IGNORE INTO project_member VALUES (?, ?)').run(p.id, m.id); this.tell(p.id); }
+  open() { return this.store.sql('SELECT * FROM project WHERE closed IS NULL ORDER BY made, id').all().filter((p) => p.id !== this.shelfId()); }
+  /** Someone new is in the office. Puts them in the projects that take everybody, and returns their names. */
+  welcome(m) { const all = this.open().filter((p) => this.takesAll(p, m.id)); for (const p of all) this.putIn(p, [m]); return all.map((p) => p.name); }
+  /** Once, for offices from before that: a project that was made with everybody in it gets the people who came later. Not if its lead has picked among those. */
+  catchUp() {
+    if (this.store.setting('everybody_in')) return [];
+    this.store.setSetting('everybody_in', 'yes');
+    const all = this.store.members();
+    return this.open().filter((p) => p.everyone === null).flatMap((p) => {
+      const inIt = new Set(this.people(p.id).map((m) => m.id)), members = all.filter((m) => !inIt.has(m.id)), before = all.filter((m) => inIt.has(m.id)), first = Math.min(...members.map((m) => m.added));
+      if (!members.length || before.length < 2 || first <= p.made || before.some((m) => m.added >= first)) return [];
+      this.putIn(p, members);
+      this.emit('added', { projectId: p.id, by: null, members, everybody: true });
+      return [{ project: p.name, lead: this.store.member(p.lead_id ?? 0), members }];
+    });
+  }
+
   // ---- projects
-  makeProject(me, { name, kind, repo, people = [] }) {
+  makeProject(me, { name, kind, repo, people = [], everybody = false }) {
     const title = typedName(name);
     if (!['code', 'research'].includes(kind)) throw new OfficeError('Pick what kind of project it is.');
     if (this.byName(me, title)?.name.toLowerCase() === title.toLowerCase()) throw new OfficeError(`You already have a project called ${title}.`);
     if (this.mine(me).length >= MAX_PROJECTS) throw new OfficeError('You have too many open projects. Close one first.');
-    const address = cleanRepo(repo), team = this.named(people);
+    const address = cleanRepo(repo), team = everybody === true ? this.store.members() : this.named(people);
     const id = this.store.together(() => {
-      const { lastInsertRowid } = this.store.sql('INSERT INTO project (name, kind, repo, lead_id, made) VALUES (?, ?, ?, ?, ?)').run(title, kind, address, me.id, this.store.now());
+      const { lastInsertRowid } = this.store.sql('INSERT INTO project (name, kind, repo, lead_id, made, everyone) VALUES (?, ?, ?, ?, ?, ?)').run(title, kind, address, me.id, this.store.now(), everybody === true ? 1 : null);
       for (const memberId of new Set([me.id, ...team.map((m) => m.id)])) this.store.sql('INSERT INTO project_member VALUES (?, ?)').run(lastInsertRowid, memberId);
       return Number(lastInsertRowid);
     });
@@ -149,6 +176,13 @@ export class Projects extends EventEmitter {
       if (typeof on !== 'boolean') throw new OfficeError('Say if only the lead adds work, or not.');
       this.store.sql('UPDATE project SET lead_only = ? WHERE id = ?').run(on ? 1 : 0, id);
       return this.tell(id);
+    }
+    if (action === 'everybody') {
+      if (typeof on !== 'boolean') throw new OfficeError('Say if everybody is in it, or not.');
+      const inIt = new Set(this.people(id).map((x) => x.id)), members = on ? this.store.members().filter((x) => !inIt.has(x.id)) : [];
+      this.store.sql('UPDATE project SET everyone = ? WHERE id = ?').run(on ? 1 : 0, id);
+      this.putIn(p, members);
+      return members.length ? void this.emit('added', { projectId: id, by: me.name, members }) : undefined;
     }
     const [m] = this.named([person]);
     const isIn = this.people(id).some((x) => x.id === m.id);
@@ -208,7 +242,7 @@ export class Projects extends EventEmitter {
     const { c, p } = this.card(me, id);
     if (p.id !== this.shelfId()) throw new OfficeError('That already is in a project.');
     const kind = this.store.sql('SELECT kind FROM idea WHERE card_id = ?').get(id)?.kind ?? 'code';
-    const made = this.makeProject(me, { name: cleanName(name) ? name : nameFrom(c.title), kind, people: this.store.members().filter((m) => m.id !== me.id).map((m) => m.name) });
+    const made = this.makeProject(me, { name: cleanName(name) ? name : nameFrom(c.title), kind, everybody: true });
     this.put(c, made);
     return made;
   }

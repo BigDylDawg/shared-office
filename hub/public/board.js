@@ -117,7 +117,7 @@ function draw() {
     $('repo').hidden = !p.repo; if (p.repo) { $('repo').firstElementChild.href = p.repo; $('repo').firstElementChild.textContent = p.repo.replace('https://', ''); }
     $('take-lead').hidden = !!p.lead;
     $('manage').hidden = !p.youLead || p.shelf;
-    $('lead-only').checked = p.leadOnly; $('lead-only-row').hidden = !p.watched; // only work on GitHub can be merged from here
+    $('everybody').checked = p.everybody; $('lead-only').checked = p.leadOnly; $('lead-only-row').hidden = !p.watched; // only work on GitHub can be merged from here
     const groups = GROUPS.map(([state, title]) => {
       const cards = p.cards.filter((c) => c.state === state), part = el('section'), list = el('ul');
       if (!cards.length) return null;
@@ -145,14 +145,20 @@ function drawPeople() {
   const names = wings.filter((w) => w.name && w.name !== you).map((w) => w.name), box = $('new-people');
   if (box.dataset.names === names.join('\n')) return;
   box.dataset.names = names.join('\n');
-  box.replaceChildren(el('legend', 'Who is in it with you?'), ...names.map((n) => { const l = el('label'), i = el('input'); i.type = 'checkbox'; i.name = 'people'; i.value = n; l.append(i, ` ${n}`); return l; }));
+  const tick = (name, value, text) => { const l = el('label'), i = el('input'); i.type = 'checkbox'; i.name = name; i.value = value; l.append(i, ` ${text}`); return l; };
+  box.replaceChildren(el('legend', 'Who is in it with you?'), tick('everybody', 'yes', 'Everybody, also people who join later'), ...names.map((n) => tick('people', n, n)));
+  allOrSome();
   box.hidden = !names.length;
 }
 
+/** With Everybody ticked, there is nobody left to pick. */
+function allOrSome() { const { everybody, people } = $('new-project').elements; for (const i of people ? people.length === undefined ? [people] : people : []) i.disabled = everybody.checked; }
+$('new-people').addEventListener('change', allOrSome);
+$('new-project').addEventListener('reset', () => setTimeout(allOrSome));
 $('new-project').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target, data = new FormData(form), had = new Set(projects?.map((p) => p.id));
-  if (await change('/api/project/new', { name: data.get('name'), kind: data.get('kind'), repo: data.get('repo'), people: data.getAll('people') }, 'Project made. Only the people in it can see it.')) {
+  if (await change('/api/project/new', { name: data.get('name'), kind: data.get('kind'), repo: data.get('repo'), people: data.getAll('people'), everybody: data.has('everybody') }, data.has('everybody') ? 'Project made. Everybody in the office can see it.' : 'Project made. Only the people in it can see it.')) {
     chosen = projects.find((p) => !had.has(p.id))?.id ?? chosen;
     form.reset(); form.closest('details').open = false; draw();
   }
@@ -164,6 +170,7 @@ $('new-card').addEventListener('submit', async (event) => {
 });
 $('take-lead').addEventListener('click', () => change('/api/project', { id: chosen, action: 'lead' }, 'You lead this project now.'));
 $('lead-only').addEventListener('change', ({ target }) => change('/api/project', { id: current().id, action: 'lead-only', on: target.checked }, target.checked ? 'Only you add work to this project now.' : 'People can add their own approved cards now.'));
+$('everybody').addEventListener('change', ({ target }) => change('/api/project', { id: current().id, action: 'everybody', on: target.checked }, target.checked ? 'Everybody is in it now, and people who join later will be too.' : 'People who join the office stay out of it until you add them.'));
 $('rename').addEventListener('click', () => { const p = current(), name = prompt('What should the project be called?', p.name); if (name?.trim() && name.trim() !== p.name) change('/api/project', { id: p.id, action: 'rename', name }, 'Renamed.'); });
 $('close').addEventListener('click', () => { const p = current(); if (confirm(`Close ${p.name}? It leaves everyone's board, and there is no button yet to bring it back.`)) change('/api/project', { id: p.id, action: 'close' }, `${p.name} is closed.`); });
 

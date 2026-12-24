@@ -34,6 +34,7 @@ test('with nobody else in the office nothing is sent, and newcomers start up to 
 
 test('the real news is numbered in order and fits in a message', () => {
   NEWS.forEach((e, i) => assert.equal(e.id, i + 1)); const { text, entities } = newsMessage(NEWS.slice(NEWS.findLastIndex((e) => e.then)), 'https://office.example.ts.net'); assert.ok(text.length < 3500); assert.equal(entities.length, 1, 'one set of steps');
+  const all = newsMessage(NEWS, 'https://office.example.ts.net').text; assert.ok(all.length < 3500 && all.includes(NEWS.at(-1).items.at(-1)) && !all.includes(NEWS[0].items[0]), 'far behind, the newest is what counts'); assert.match(all, /^New in the office:\n\n- /);
   assert.match(text.slice(entities[0].offset, entities[0].offset + entities[0].length), /^cd ~\nnode -e "fetch\('https:\/\/office\.example\.ts\.net\/office\.mjs'\)[^\n]+\nnode office\.mjs run$/);
 });
 

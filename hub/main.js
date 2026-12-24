@@ -11,7 +11,7 @@ import { Releases } from './release.js';
 import { Ideas } from './ideas.js';
 import { Jobs } from './jobs.js';
 import { Pulls } from './pulls.js';
-import { checkedText, mergeText, whyText } from './setup.js';
+import { checkedText, everybodyInText, mergeText, whyText } from './setup.js';
 import { Bot } from './bot.js';
 import { listen, makeTelegram } from './telegram.js';
 import { holdOffice, startBackups } from './backup.js';
@@ -66,14 +66,14 @@ export async function startHub(settings, { log = console.log } = {}) {
   pulls.decides = (cardId) => { const c = store.sql('SELECT * FROM card WHERE id = ?').get(cardId); return Boolean(jobs.selfOf(store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id), c)); };
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
   pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
-  const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } found.look(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
+  const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } jobs.setUps(); found.look(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
   const releasing = setInterval(() => { if (bot) releases.look().catch((error) => log(`Looking for new versions failed: ${error.message}`)); }, 120_000); releasing.unref();
   const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();
-  const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m) => bot?.sayToGroup(`${m.name}'s wing is open.`), onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
+  const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m, { first }) => { bot?.sayToGroup(`${m.name}'s wing is open.`); if (first) jobs.firstTime(m); }, onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
   try {
     await new Promise((done, failed) => { web.server.once('error', failed); web.server.listen(settings.port, settings.host, done); });
   } catch (error) { floor.stop(); store.close(); release(); throw error; }
-  projects.on('added', ({ projectId, by, members }) => { for (const m of members) jobs.setup(m, projectId, { by }); });
+  projects.on('added', ({ projectId, by, members, everybody }) => { for (const m of members) jobs.setup(m, projectId, { by, everybody }); });
   projects.on('taken', ({ member, cardId }) => jobs.card(member, cardId));
   const workFor = (cardId) => pulls.work(cardId).catch((error) => { log(`Looking at GitHub failed: ${error.message}`); return null; });
   projects.on('ready', ({ cardId }) => { // whoever has the card decides about it, if they can. Then nobody else is asked
@@ -128,6 +128,7 @@ export async function startHub(settings, { log = console.log } = {}) {
       await bot.sendNews(); // before anyone new can join, so they don't get old news
       await bot.tellOutdated();
       await bot.tellCutNames();
+      for (const { lead, project, members } of projects.catchUp()) { tell(lead, everybodyInText({ project, names: members.map((m) => m.name) })); log(`${members.map((m) => m.name).join(', ')} came later than ${project}, and is in it now.`); }
       log(`The bot is listening as @${me.username}`);
       await bot.setMenus();
       pulls.start();

@@ -13,7 +13,7 @@ import { OfficeError, cleanLines } from './store.js';
 import { tidy } from './help.js';
 import { withHow } from './found.js';
 import { comesAfter, freedBy, inOrder } from './next.js';
-import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, setUpText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
 const SLOW = new Set(['read', 'sort']); // jobs that Claude answers with text
@@ -304,7 +304,7 @@ export class Jobs {
   }
   /**
    * Offers those cards to the people in the project, so nobody has to go and look at the Board, and the work doesn't all land on one person.
-   *   - Only to people who have room: nobody with a card in Doing.
+   *   - To everybody who can do them, also with other cards in Doing. An agent can have helpers, and a card is often only waiting for something.
    *   - Whoever took the most in that project hears a day later, if the card is still free, or when everybody else is busy.
    *   - One message for all of them. The next one comes when there's a new card, or when they've finished one of theirs.
    */
@@ -313,7 +313,6 @@ export class Jobs {
     if (!free.length) return;
     const count = (which) => held.filter(which).reduce((n, h) => n + h.n, 0), busy = (id) => count((h) => h.owner_id === id && h.state === 'doing') > 0, took = (id, project) => count((h) => h.owner_id === id && h.project_id === project);
     for (const me of this.store.members()) {
-      if (busy(me.id)) continue;
       const can = free.filter((c) => {
         const people = this.projects.people(c.project_id).map((m) => this.store.member(m.id)), others = people.filter((m) => m.id !== me.id && this.able(m, c));
         if (!this.able(me, c) || !people.some((m) => m.id === me.id)) return false;
@@ -368,7 +367,7 @@ export class Jobs {
       } else if (c.state === 'done' && on === 'open' && this.mergerOf(p, c) === me.id) need.merge.push(c);
     }
     const room = !cards.some((c) => c.owner_id === me.id && c.state === 'doing') && Object.values(need).every((x) => !x.length), mine = new Set(cards.map((c) => c.project_id));
-    need.take = this.free().filter((c) => mine.has(c.project_id) && (room || c.made_by === me.id || c.lead_id === me.id));
+    need.take = this.free().filter((c) => mine.has(c.project_id));
     need.help = room && !need.take.length ? this.help?.open(me) ?? [] : [];
     return need;
   }
@@ -549,8 +548,19 @@ export class Jobs {
   sort(me, id, about, done) {
     return this.send(me, { key: `sort:${id}`, agent: 'Claude', pressed: true, why: null, job: { kind: 'sort', ...about }, copy: () => { done(null); return []; }, given: (text) => { done(text); return []; } });
   }
-  setup(me, id, { pressed = false, by = null } = {}) {
-    const p = this.projects.project(me, id), about = { by, project: p.name, repo: p.repo }, agent = this.bossOf(me), copy = () => [addedText(about), p.repo ? [this.button(me, 'setup', id)] : undefined];
+  /** A new friend's computer is there for the first time. They may be in projects already, and their agent doesn't know those yet. */
+  firstTime(me) { const all = this.projects.mine(me).filter((p) => watched(p.repo)).map((p) => p.id); if (all.length) this.store.setSetting(`set-up:${me.id}`, JSON.stringify(all)); } // whoever adds them to one later sends a message of its own
+  setUps() {
+    for (const me of this.store.members()) {
+      const then = JSON.parse(this.store.setting(`set-up:${me.id}`) ?? 'null');
+      if (!then || !this.live(me).now) continue;
+      this.store.setSetting(`set-up:${me.id}`, null);
+      const all = this.projects.mine(me).filter((p) => watched(p.repo) && then.includes(p.id)).slice(0, 8);
+      if (all.length) this.tell(me, setUpText(all.map((p) => p.name)), all.map((p) => [brief(`Set up ${p.name}`), `send:setup:${p.id}`]));
+    }
+  }
+  setup(me, id, { pressed = false, by = null, everybody = false } = {}) {
+    const p = this.projects.project(me, id), about = { by, project: p.name, repo: p.repo, everybody }, agent = this.bossOf(me), copy = () => [addedText(about), p.repo ? [this.button(me, 'setup', id)] : undefined];
     if (!pressed || !p.repo) return void this.tell(me, ...copy());
     return this.send(me, { key: `setup:${id}`, agent, pressed, copy, job: { project: p.name, repo: null, title: `Set me up to work on ${p.name}`, note: `${p.repo} - ${addedText.ask}`, writtenBy: null }, given: () => [givenText.setup({ ...about, agent })] });
   }
