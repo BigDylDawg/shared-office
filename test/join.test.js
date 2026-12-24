@@ -24,7 +24,7 @@ async function office(t, more = {}) {
 test('someone in the group gets in with the button, once Dylan says yes, and gets their steps', async (t) => {
   const { tg, hub, dylan, asks, press, write, start } = await office(t), riley = tg.person(20, 'Riley 🐙', 'ry');
   const menu = tg.calls.findLast((c) => c.method === 'setMyCommands' && c.scope.chat_id === -500);
-  assert.deepEqual(menu.commands.map((c) => c.command), ['join', 'status', 'help']);
+  assert.deepEqual(menu.commands.map((c) => c.command), ['join', 'idea', 'status', 'help']);
   await write(riley, '/join@TestOfficeBot', GROUP);
   const shown = tg.calls.findLast((c) => c.chat_id === -500);
   assert.deepEqual(shown.reply_markup.inline_keyboard[0], [{ text: 'Get my invite', callback_data: 'group:join' }]);
