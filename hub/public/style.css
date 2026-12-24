@@ -34,7 +34,7 @@ button{font-weight:700;border-color:currentColor;cursor:pointer}button:hover{bac
 :is(button,input,select,a,summary,[tabindex]):focus-visible{outline:3px solid var(--working);outline-offset:2px}
 label{display:block;font-weight:700}label input:not([type=checkbox]),label select{display:block;width:100%;font-weight:400;margin-top:4px}
 input[type=checkbox]{min-height:0;width:18px;height:18px;vertical-align:-3px}
-#tabs{display:flex;flex-wrap:wrap;gap:8px}#tabs [aria-current]{background:#6e1423;color:#fff6e4;border-color:#6e1423}
+#tabs{display:flex;flex-wrap:wrap;gap:8px}#tabs [aria-current]{background:#6e1423;color:#fff6e4;border-color:#6e1423}#tabs span{display:inline-block;min-width:1.6em;margin-left:4px;padding:0 .4em;border-radius:1em;background:var(--line);font-size:.85em;text-align:center}#tabs [aria-current] span{background:#ffffff33}
 #said{min-height:1.5em;margin:12px 0;font-weight:700}#said.bad{color:var(--stuck)}
 #about,#repo{margin:0 0 6px}#repo a{overflow-wrap:anywhere}
 #new-card{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:14px;align-items:end;margin:20px 0 28px}

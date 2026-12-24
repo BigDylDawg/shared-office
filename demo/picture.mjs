@@ -1,6 +1,6 @@
 // Takes pictures of a pretend office, so you and your agent can see what a change looks like. Needs Chrome, Chromium or Edge.
 //   npm run picture                  every view, into pictures/
-//   npm run picture floor            only that view: floor, floor-later, floor-dark, details, phone, board, board-phone, floor-laptop
+//   npm run picture floor            only that view: floor, floor-later, floor-dark, details, phone, board, board-phone, board-new, floor-laptop
 //                                    or floor-full (everybody is in, with long names)
 //   SCALE=2 npm run picture floor    twice as sharp, to look at small things
 // Nothing here touches a real office. It uses a temporary folder, a temporary browser profile and no AI.
@@ -15,7 +15,7 @@ const browsers = [process.env.CHROME, '/opt/google/chrome/chrome', '/usr/bin/goo
   ...['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap((k) => (process.env[k] ? [join(process.env[k], 'Google/Chrome/Application/chrome.exe'), join(process.env[k], 'Microsoft/Edge/Application/msedge.exe')] : []))];
 const browser = browsers.find((b) => b && existsSync(b));
 if (!browser) { console.error('I need Chrome, Chromium or Edge for this. If you have one, put its full path in CHROME.'); process.exit(1); }
-const VIEWS = { floor: ['/', 1240, 900], 'floor-later': ['/', 1240, 900, { wait: 8500 }], 'floor-dark': ['/', 1240, 900, { dark: true }], details: ['/#dylan', 1240, 900], phone: ['/', 412, 2600], board: ['/board', 1240, 1300], 'board-phone': ['/board', 412, 2600], 'floor-laptop': ['/', 1366, 650], 'floor-full': ['/', 1240, 900, { full: true }] };
+const VIEWS = { floor: ['/', 1240, 900], 'floor-later': ['/', 1240, 900, { wait: 8500 }], 'floor-dark': ['/', 1240, 900, { dark: true }], details: ['/#dylan', 1240, 900], phone: ['/', 412, 2600], board: ['/board#1', 1240, 1300], 'board-phone': ['/board#1', 412, 2600], 'board-new': ['/board#2', 1240, 760], 'floor-laptop': ['/', 1366, 650], 'floor-full': ['/', 1240, 900, { full: true }] };
 const asked = process.argv.slice(2).filter((a) => VIEWS[a]), out = resolve(process.env.PICTURES ?? 'pictures'), temp = mkdtempSync(join(tmpdir(), 'office-picture-'));
 mkdirSync(out, { recursive: true });
 
@@ -34,6 +34,7 @@ const beat = () => staff.forEach((team, i) => { jobs.heard(computers[i], 'yes', 
 beat(); const beating = setInterval(beat, 3000);
 const trip = projects.makeProject(dylan, { name: 'Trip page', kind: 'code', repo: 'https://github.com/example/trip-page', people: ['Riley', 'Brendan', 'Peter'] });
 for (const [title, note] of [['The map', 'A map with a pin for each stop.'], ['Photos', 'Show the photos of each stop when you press its pin.'], ['Who owes what', 'Add up what everyone paid.'], ['A packing list', 'One list everyone can tick off.'], ['Share a link', 'After: 2. A link that opens the trip on a phone.'], ['The weather', 'The forecast for each stop.'], ['Try it all', 'After: 1, 2 and 5.']]) projects.makeCard(dylan, trip, { title, note });
+for (const [who, title, note] of [[brendan, 'Kite club', 'We should fly kites on Sundays (Idea from Brendan.)'], [riley, 'Bar tab splitter', 'An app that splits the bar tab (Idea from Riley.)']]) projects.makeCard(who, projects.shelf().id, { title, note });
 const cards = projects.view(dylan)[0].cards.map((c) => c.id), go = (who, i, action, agent) => projects.changeCard(who, cards[i], { action, ...(agent ? { agent } : {}) }), onGitHub = new Map([[1, 'merged'], [4, 'open']]);
 projects.onGitHub = (p, c) => onGitHub.get(c.number) ?? 'none';
 go(riley, 0, 'take', 'Researcher'); go(riley, 0, 'ready'); go(dylan, 0, 'done'); go(brendan, 3, 'take', 'Coder'); go(brendan, 3, 'ready');

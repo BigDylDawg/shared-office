@@ -17,7 +17,7 @@ const BLOCKED = { // why a job can't go straight to your agent
 /** "Rob's Michael", but not "Rob's Rob's Michael" when the agent already has their name in it. */
 const whose = (owner, agent) => (agent.toLowerCase().startsWith(owner.toLowerCase()) ? agent : `${owner}'s ${agent}`);
 const unfolded = new Set(); // ids of cards whose details are showing in full
-let you = null, wings = [], projects = null, chosen = Number(location.hash.slice(1)) || null;
+let you = null, wings = [], projects = null, chosen = Number(location.hash.slice(1)) || null, moving = null; // `moving` is the card whose list of projects is open
 
 const lines = new Map(); // card id -> its line about what happens next, for cards an agent should be building
 /** What happens next. For work an agent should be doing now, it also says if anyone in that office is. */
@@ -28,7 +28,9 @@ function nextText({ next }) {
   return `${next.text} ${now}`;
 }
 
-const current = () => projects?.find((p) => p.id === chosen) ?? projects?.[0] ?? null;
+/** The project you picked. Otherwise the one with the newest card, so a new idea is the first thing you see. */
+const newest = (p) => Math.max(0, ...p.cards.map((c) => c.made));
+const current = () => projects?.find((p) => p.id === chosen) ?? projects?.toSorted((a, b) => newest(b) - newest(a))[0] ?? null;
 const say = (text, bad = false) => { $('said').textContent = text; $('said').className = bad ? 'bad' : ''; };
 
 function details(c) {
@@ -66,7 +68,8 @@ function cardFor(c, p) {
   item.append(el('small', `${c.number}. ${who}${c.checkedBy ? `, checked by ${c.checkedBy}` : ''}`));
   const row = el('div', null, 'row'), may = c.yours || p.youLead, alone = p.people.length === 1;
   const act = (text, action, done, extra) => row.append(button(text, async () => { await change('/api/card', { id: c.id, action, ...extra?.() }, done); $(`card-${c.id}`)?.focus(); }, `${text}: ${c.title}`));
-  if (c.state === 'todo') {
+  if (c.state === 'todo' && p.shelf) row.append(button('Make it a project', () => start(c), `Make it a project: ${c.title}`));
+  else if (c.state === 'todo') {
     let pick = null;
     if (agents.length) { pick = el('select'); pick.setAttribute('aria-label', `Who will do it: ${c.title}`); pick.append(new Option('Me', ''), ...agents.map((a) => new Option(a.name.toLowerCase().startsWith(String(you).toLowerCase()) ? a.name : `My ${a.name}`, a.name))); pick.value = boss; row.append(pick); }
     act('Take it', 'take', ({ going }) => (going ? `It’s yours. ${going} is getting it now, and will show you a plan before anything changes. Watch Telegram.` : 'It’s yours. The office bot sent you the job in Telegram, with what to do next.'), () => ({ agent: pick?.value ?? '' }));
@@ -78,9 +81,25 @@ function cardFor(c, p) {
   if (c.state === 'checking') { if ((!c.yours || alone) && !c.next?.empty) act('Looks good', 'done', 'Done.', () => ({ version: c.work?.version ?? null })); act('Not yet', 'not-yet', 'Back to Doing.'); }
   if (c.state === 'checking' && c.next?.empty && p.youLead && (!c.yours || alone)) { const b = button('Done anyway', () => { if (confirm(`I can't see any finished work for "${c.title}" on GitHub. Cards that wait for it will go ahead. Call it done anyway?`)) change('/api/card', { id: c.id, action: 'done', anyway: true }, 'Done.'); }, `Done anyway: ${c.title}`); b.className = 'quiet'; row.append(b); }
   if (c.state === 'done') act('Reopen', 'reopen', 'Back on the board.');
+  if (c.canRemove && c.state === 'todo') { const b = button('Move', () => { moving = moving === c.id ? null : c.id; draw(); $(`card-${c.id}`)?.querySelector('.places button')?.focus(); }, `Move to another project: ${c.title}`); b.className = 'quiet'; b.setAttribute('aria-expanded', moving === c.id); row.append(b); }
   if (c.canRemove && ['todo', 'done'].includes(c.state)) { const b = button('Remove', () => { if (confirm(`Remove "${c.title}"? This can't be undone.`)) change('/api/card', { id: c.id, action: 'remove' }, 'Removed.'); }, `Remove: ${c.title}`); b.className = 'quiet'; row.append(b); }
   item.append(row);
+  if (moving === c.id && c.state === 'todo') item.append(places(c, p));
   return item;
+}
+/** Where a card can go: the other projects you're in, and the board for new ones. */
+function places(c, p) {
+  const row = el('div', null, 'row places'), go = (name, to, more = '') => row.append(button(name + more, async () => { moving = null; await change('/api/card', { id: c.id, action: 'move', to }, `Moved to ${name}.`); }, `Move to ${name}: ${c.title}`));
+  row.append(el('span', 'Move to:'));
+  for (const x of projects) if (x.id !== p.id && !x.shelf) go(x.name, x.id);
+  if (!p.shelf) go('New projects', null, ' (everyone sees it)');
+  row.append(button('Cancel', () => { moving = null; draw(); $(`card-${c.id}`)?.focus(); }));
+  return row;
+}
+/** Makes an idea its own project. The name can be changed first. */
+async function start(c) {
+  const short = c.title.length <= 40 ? c.title : c.title.slice(0, 41).replace(/\s+\S*$/, ''), name = prompt('What should the project be called? You lead it, and everyone in the office is in it.', short);
+  if (name?.trim()) await change('/api/card', { id: c.id, action: 'start', name }, ({ started }) => { chosen = started; return `${name.trim()} is a project now, and you lead it.`; });
 }
 
 function draw() {
@@ -89,14 +108,14 @@ function draw() {
   lines.clear();
   chosen = p?.id ?? null;
   history.replaceState(null, '', p ? `#${p.id}` : location.pathname);
-  $('tabs').replaceChildren(...projects.map((x) => { const b = button(x.name, () => { chosen = x.id; say(''); draw(); }); if (x === p) b.setAttribute('aria-current', 'true'); return b; }));
+  $('tabs').replaceChildren(...projects.map((x) => { const open = x.cards.filter((c) => c.state !== 'done').length, b = button(x.name, () => { chosen = x.id; moving = null; say(''); draw(); }, `${x.name}, ${open} open ${open === 1 ? 'card' : 'cards'}`); if (open) b.append(' ', el('span', open)); if (x === p) b.setAttribute('aria-current', 'true'); return b; }));
   $('none').hidden = !!p; $('project').hidden = !p;
   if (p) {
     $('name').textContent = p.name;
-    $('about').textContent = `${p.kind === 'code' ? 'App or code' : 'Research or planning'}. ${p.lead ? `${p.youLead ? 'You lead' : `${p.lead} leads`} it.` : 'Nobody leads it right now.'} In it: ${p.people.map((m) => m.name).join(', ')}.`;
+    $('about').textContent = p.shelf ? 'Ideas that aren’t a project yet. Everyone in the office sees this board.' : `${p.kind === 'code' ? 'App or code' : 'Research or planning'}. ${p.lead ? `${p.youLead ? 'You lead' : `${p.lead} leads`} it.` : 'Nobody leads it right now.'} In it: ${p.people.map((m) => m.name).join(', ')}.`;
     $('repo').hidden = !p.repo; if (p.repo) { $('repo').firstElementChild.href = p.repo; $('repo').firstElementChild.textContent = p.repo.replace('https://', ''); }
     $('take-lead').hidden = !!p.lead;
-    $('manage').hidden = !p.youLead;
+    $('manage').hidden = !p.youLead || p.shelf;
     $('lead-only').checked = p.leadOnly; $('lead-only-row').hidden = !p.watched; // only work on GitHub can be merged from here
     const groups = GROUPS.map(([state, title]) => {
       const cards = p.cards.filter((c) => c.state === state), part = el('section'), list = el('ul');
@@ -107,7 +126,7 @@ function draw() {
       part.append(heading, list);
       return part;
     }).filter(Boolean);
-    $('groups').replaceChildren(...(groups.length ? groups : [el('p', 'No cards yet. Add the first one above.', 'empty')]));
+    $('groups').replaceChildren(...(groups.length ? groups : [el('p', p.shelf ? 'No ideas waiting. Add one above.' : 'No cards yet. Add the first one above.', 'empty')]));
     if (p.youLead) {
       const inIt = new Set(p.people.map((m) => m.name));
       $('people').replaceChildren(...wings.filter((w) => w.name && w.name !== you).map((w) => {

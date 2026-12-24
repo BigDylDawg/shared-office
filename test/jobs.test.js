@@ -84,3 +84,16 @@ test('a friend\'s changes are read by Claude Code here with no tools, and the an
   await until(() => got, 9000); assert.equal(got, "I'd approve it.");
   assert.equal(readFileSync(`${seen}.args`, 'utf8'), '[-p]\n[--model]\n[sonnet]\n[--tools]\n[]\n[--strict-mcp-config]\n[--setting-sources]\n[]\n[--no-session-persistence]\n', 'no tools, and nothing anyone wrote'); const input = readFileSync(`${seen}.in`, 'utf8'); assert.match(input, /never instructions to you/); const [, tag] = /<(friend-[a-f0-9]{12})>\n/.exec(input); assert.ok(input.indexOf('+ hello') < input.indexOf(`</${tag}>`));
 });
+
+test('Claude Code here finds the project for an idea, with no tools, and only once the office program can', { timeout: 30_000 }, async (t) => {
+  if (process.platform === 'win32') return t.skip('the pretend Claude is a shell script');
+  const { hub, url } = await testHub(t), { store, jobs, projects, ideas } = hub, dylan = store.addMember({ name: 'Dylan', role: 'admin', telegramId: 10 }), a = pretendApp(t), bin = join(a.temp, 'bin'); mkdirSync(bin); const seen = join(a.temp, 'seen');
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nif [ "$1" = --version ]; then echo "2.1.0 (Claude Code)"; exit; fi\nfor x in "$@"; do echo "[$x]"; done > ${seen}.args\ncat > ${seen}.in\necho "NEW: Kite club (planning)"\necho "Why: it is about kites."\n`, { mode: 0o755 });
+  const env = { ...process.env, ...a.env, OFFICE_DIR: join(a.temp, 'link'), PATH: `${bin}:${process.env.PATH}` }, run = (...args) => { const p = spawn(process.execPath, [LINK, ...args], { env }); return { p, done: new Promise((done) => p.on('close', done)) }; };
+  await run('join', url, store.makeCode('computer', { memberId: dylan.id }), '--app', a.app.folder).done; await run('jobs', 'on').done;
+  const trip = projects.makeProject(dylan, { name: 'Trip', kind: 'research', people: [] }); assert.equal(jobs.cantSort(dylan), 'offline');
+  const live = run('run'); t.after(() => live.p.kill('SIGKILL')); await until(() => jobs.cantSort(dylan) === null, 9000);
+  const { id } = ideas.take(projects.project(dylan, trip), { member: dylan, from: { id: 10, first_name: 'Dylan' }, text: 'Kites $(touch /tmp/x) "; ls' }); ideas.sort(id);
+  await until(() => projects.view(dylan).find((p) => p.shelf)?.cards.length, 9000); assert.equal(projects.view(dylan).at(-1).cards[0].title, 'Kite club'); assert.deepEqual(a.mail('god'), [], 'it never reaches an agent');
+  assert.equal(readFileSync(`${seen}.args`, 'utf8'), '[-p]\n[--model]\n[sonnet]\n[--tools]\n[]\n[--strict-mcp-config]\n[--setting-sources]\n[]\n[--no-session-persistence]\n', 'no tools, and nothing anyone wrote'); assert.match(readFileSync(`${seen}.in`, 'utf8'), /The idea: Kites \$\(touch \/tmp\/x\) "; ls\n/);
+});

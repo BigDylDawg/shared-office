@@ -125,6 +125,16 @@ test('over the web: hidden projects stay hidden, open pages update, and other si
   assert.equal((await fetch(`${url}/board`)).status, 200);
 });
 
+test('over the web: a card moves to the board for new projects, which everyone sees, and becomes a project there', async (t) => {
+  const { hub, url } = await testHub(t), cookies = {}; for (const name of ['Dylan', 'Riley', 'Rob']) cookies[name] = `office=${hub.store.makeSession(hub.store.addMember({ name, role: name === 'Dylan' ? 'admin' : 'member' }).id).token}`;
+  const post = async (name, path, body) => { const res = await fetch(url + path, { method: 'POST', body: JSON.stringify(body), headers: { cookie: cookies[name], 'content-type': 'application/json' } }); return { status: res.status, ...(await res.json()) }; }, see = async (name) => (await (await fetch(`${url}/api/projects`, { headers: { cookie: cookies[name] } })).json()).projects;
+  const project = (await post('Rob', '/api/project/new', { name: 'Trip', kind: 'research', people: [] })).projects[0].id, card = (await post('Rob', '/api/card/new', { project, title: 'Kites' })).projects[0].cards[0].id;
+  assert.equal((await post('Riley', '/api/card', { id: card, action: 'move' })).status, 400); assert.equal((await post('Rob', '/api/card', { id: card, action: 'move', to: 'x' })).status, 400);
+  assert.equal((await post('Rob', '/api/card', { id: card, action: 'move', to: null })).status, 200); const [shelf] = await see('Riley'); assert.deepEqual([shelf.name, shelf.shelf, shelf.cards[0].title, shelf.cards[0].canRemove], ['New projects', true, 'Kites', false]);
+  const { started, projects } = await post('Riley', '/api/card', { id: card, action: 'start', name: 'Kite club' }), club = projects.find((p) => p.id === started); assert.deepEqual([club.name, club.lead, club.cards[0].title, club.people.length], ['Kite club', 'Riley', 'Kites', 3]);
+  assert.equal((await post('Rob', '/api/card', { id: card, action: 'start', name: 'Mine now' })).status, 400); assert.equal((await see('Rob')).at(-1).cards.length, 0);
+});
+
 test('over Telegram: /board shows your own projects, only in private', async (t) => {
   const tg = await fakeTelegram(t), env = await testHub(t, { token: TOKEN, telegramBase: tg.base }), { hub } = env, group = { id: -500, type: 'group' };
   await until(() => env.logs.some((l) => l.includes('listening')));

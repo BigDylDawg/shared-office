@@ -145,6 +145,7 @@ connect({
   show(now) { ({ floor, ahead } = now); document.title = `${now.line} · ${floor.office}`; write(); follow(); draw(); },
   projects(list) {
     projects = list; if (floor) write();
+    list = list.filter((p) => !p.shelf); // ideas aren't work yet
     const cards = list.flatMap((p) => p.cards.filter((c) => c.state !== 'done')
       .map((c) => ({ number: c.number, wing: p.people.find((m) => m.name === c.owner)?.wing ?? null, state: c.state })));
     board = { projects: list.length, open: cards };
