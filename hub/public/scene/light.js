@@ -1,12 +1,11 @@
 // The light over everything: sun through the windows by day, and lamps in the evening when the page is dark.
 // It goes on top of the people too, so that everybody is in the same room.
-import { look } from './layout.js';
 import { outline } from './places/room.js';
 
 /** Paints the two layers of light. `dim` darkens what is under it, and `glow` brightens it. */
-export function paintLight(dim, glow, room, wings, { evening, hour }) {
+export function paintLight(dim, glow, room, { evening, hour }) {
   for (const d of [dim, glow]) { d.g.save(); d.trace(outline(d, room)); d.g.clip(); }
-  const { floor } = room, a = dim.g, b = glow.g, isle = (i) => room.islands.find((x) => x.wing === i);
+  const { floor } = room, a = dim.g, b = glow.g;
   const pool = (g, x, y, rx, ry, color, strong) => {
     g.save();
     g.translate(x, y);
@@ -48,8 +47,8 @@ export function paintLight(dim, glow, room, wings, { evening, hour }) {
     }
     b.restore();
   }
-  wings.forEach((w, i) => {
-    const s = isle(i), how = look(w), cx = s.x + s.w / 2, cy = s.y + s.h / 2 + 8;
+  room.islands.forEach((s) => {
+    const { how } = s, cx = s.x + s.w / 2, cy = s.y + s.h / 2 + 8;
     if (evening) {
       if (how === 'open' || how === 'update') {
         pool(a, cx, cy, s.w * 0.72, s.h * 0.95, '255,240,214', 1);

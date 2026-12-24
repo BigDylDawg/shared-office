@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { nameSpaces, plan } from '../hub/public/scene/layout.js';
+import { borrow, guestSign, nameSpaces, plan } from '../hub/public/scene/layout.js';
 import { pen } from '../hub/public/scene/draw.js';
 import * as wingPlace from '../hub/public/scene/places/wing.js';
 import { floorPlan } from '../hub/public/scene/paths.js';
@@ -17,7 +17,7 @@ const office = (...counts) => Array.from({ length: 5 }, (_, i) => (counts[i] ===
 const meet = (a, b) => a.x < b.x + b.w - 0.01 && b.x < a.x + a.w - 0.01 && a.y < b.y + b.h - 0.01 && b.y < a.y + a.h - 0.01;
 
 test('no two names share a space, and none is outside the room, however full it is', () => {
-  for (const kind of KINDS) for (const wings of [office(), office(0, 1, 2, 3, 4), office(5, 6, 7, 8, 9), office(24, 24, 24, 24, 24), office(3, 5, 2)]) {
+  for (const kind of KINDS) for (const wings of [office(), office(0, 1, 2, 3, 4), office(5, 6, 7, 8, 9), office(24, 24, 24, 24, 24), office(3, 5, 2), office(24), office(11, 20), office(3, 9, 0, 14)]) {
     const room = plan(kind, wings), all = nameSpaces(room), { floor } = room;
     all.forEach((a, i) => { for (const b of all.slice(i + 1)) assert.ok(!meet(a, b), `${kind}: ${JSON.stringify(a)} and ${JSON.stringify(b)}`); });
     for (const s of all) assert.ok(s.x >= floor.x - 6 && s.x + s.w <= floor.x + floor.w + 6 && s.y >= 0 && s.y + s.h <= room.h, `${kind}: ${JSON.stringify(s)} is in the room`);
@@ -39,6 +39,20 @@ test('with 24 agents everywhere, nobody shares a place, and who has no desk is c
     assert.equal(all.length, 120); assert.equal(new Set(places).size, places.length); assert.deepEqual(room.islands.map((i) => i.more), [16, 16, 16, 16, 16]);
     assert.ok(all.filter((p) => p.boss).every((p) => p.desk === room.islands[p.wing].seats[0]), 'whoever runs the office always has the first desk');
   }
+});
+
+test('an office with too many temps borrows the wings nobody uses, and leaves friends who are away theirs', () => {
+  const temps = (i, n) => ({ ...wing(i, []), agents: [{ name: 'Boss', state: 'working', boss: true }, ...Array.from({ length: n }, (_, k) => ({ name: k ? `Temp ${k + 1}` : 'Temp', state: 'working', temp: true })), { name: 'Coder', state: 'working' }] }), free = (i) => ({ wing: i, name: null });
+  const boxes = { wing: 1, name: 'Riley', computer: 'none', agents: [] }, away = { wing: 2, name: 'Rob', computer: 'offline', agents: [] }, wings = [temps(0, 14), boxes, away, free(3), wing(4, ['working'])];
+  assert.deepEqual(borrow(wings), [null, null, null, { wing: 0, name: 'Friend 0', count: 8, temps: true }, null]); assert.deepEqual(borrow([temps(0, 6), ...wings.slice(1)]), [null, null, null, null, null], 'eight fit');
+  assert.deepEqual(borrow([temps(0, 22), ...wings.slice(1)]).map((g) => g?.count ?? 0), [0, 8, 0, 8, 0], 'a wing nobody has first, then the one without a computer'); assert.equal(guestSign(borrow(wings)[3]), "Friend 0's temps");
+  assert.deepEqual(borrow([temps(0, 22), temps(1, 22), free(2), free(3), away]).map((g) => g?.wing ?? null), [null, null, 0, 1, null], 'one wing each before anybody gets a second');
+  for (const kind of KINDS) {
+    const room = plan(kind, wings), all = [...seat(room, wings).values()], isle = (i) => room.islands.find((x) => x.wing === i), at = (name) => all.find((p) => p.name === name && p.wing === 0);
+    assert.equal(new Set(all.map((p) => p.desk)).size, 17); assert.ok(all.every((p) => p.desk && isle(p.at).seats.includes(p.desk))); assert.deepEqual([at('Boss').at, at('Coder').at, at('Temp').at, at('Temp 14').at], [0, 0, 0, 3], 'only temps move out'); assert.deepEqual(room.islands.map((x) => x.more), [0, 0, 0, 0, 0]);
+    assert.deepEqual([isle(3).how, isle(3).like, isle(1).how, isle(2).how], ['open', 0, 'boxes', 'away']); const much = plan(kind, [temps(0, 22), ...wings.slice(1)]); assert.equal(much.islands.find((x) => x.wing === 1).like, 1, "Riley's wing keeps Riley's colours"); assert.equal(plan(kind, [temps(0, 22), away, away, away, away].map((w, i) => ({ ...w, wing: i }))).islands.find((x) => x.wing === 0).more, 16, 'with nothing free they are counted, as before');
+  }
+  const home = [temps(0, 14), boxes, away, { ...wing(3, ['working']), name: 'New' }, wing(4, ['working'])], room = plan('wide', wings), then = seat(plan('wide', home), home, seat(room, wings)); assert.equal([...then.values()].find((p) => p.name === 'New' || p.wing === 3).at, 3, 'whoever moves in gets the wing'); assert.equal([...then.values()].filter((p) => p.wing === 0 && p.at === 1).length, 8);
 });
 
 test('nobody moves because of somebody else, except that the line moves up', () => {

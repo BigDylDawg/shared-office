@@ -179,6 +179,7 @@ export class Bot {
     const admin = member.role === 'admin', about = this.jobs?.takeWriting(member) ?? null; // any command calls it off
     if (about !== null && !match) {
       try {
+        if (about.help) return void this.jobs.help.write(member, about.id, text);
         const said = text.slice(0, 1500), x = about.question ? this.jobs.question(member, about.id) : this.jobs.plan(member, about.id);
         const { why } = about.question ? this.jobs.answerQuestion(member, about.id, { text: said }) : this.jobs.reply(member, about.id, { text: said });
         return why ? this.say(chat.id, notPassedText({ ...x, ok: false, text: said, why, url: this.publicUrl }), [['Try again', about.question ? `reply:own:${about.id}` : `plan:change:${about.id}`]]) : undefined;
@@ -404,7 +405,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -457,6 +458,15 @@ export class Bot {
         const p = this.projects.project(member, this.projects.startFrom(member, id)); await note('Done.');
         await this.trySay(chat.id, `${p.name} is a project now, and you lead it. Everyone in the office is in it, and I told them. Your idea is its first card.\n\nTo see it, send /board ${p.name}`);
         return keep(() => false);
+      }
+      if (what === 'help') {
+        const { help } = this.jobs;
+        if (kind === 'offer') { const { owner } = help.ask(member, id); await note(`I asked ${owner}. I'll tell you what they say.`); return keep((data) => data !== query.data); }
+        if (kind === 'no') { help.no(member, id); await note('OK, I told them.'); return keep(() => false); }
+        const { going } = kind === 'yes' ? help.yes(member, id) : {};
+        if (going) { await note(`Asking ${going}.`); return keep(() => false); }
+        const { helper } = help.startWriting(member, id); await note();
+        return this.trySay(chat.id, `${kind === 'yes' ? "I can't reach your agent now, so tell me yourself. " : ''}Which part should ${helper} do? Your next message here becomes a card for ${helper}. The first sentence is its title.`);
       }
       if (what === 'waiting') { await note(); await this.onWaiting(chat.id, member); return keep(() => false); }
       if (what === 'ask') {

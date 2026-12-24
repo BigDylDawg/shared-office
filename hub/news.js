@@ -100,6 +100,12 @@ export const NEWS = [
     'I ask whoever has no card at the moment, and whoever has done the most so far comes last. Send /waiting to see the free cards yourself.',
     "There's nothing to install or update for this.",
   ] },
+  { id: 17, items: [
+    'When every card is taken, you can offer to help with one. I ask whoever has it first. If they say yes, their agent picks a part, and it becomes a card for you.',
+    "I send that offer here when you have nothing to do. It's also on the Board and in /waiting.",
+    "Someone with more temps than desks now borrows a wing nobody uses. The sign says whose temps they are.",
+    "There's nothing to install or update for this.",
+  ] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */

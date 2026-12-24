@@ -1,5 +1,5 @@
 // Who is where. What an agent does decides its place: at the desk, by the coffee, in the line, or asleep somewhere silly.
-import { look } from './layout.js';
+import { look, seatOrder } from './layout.js';
 
 const WANTS = { idle: 'idle', stuck: 'stuck', asleep: 'asleep' };
 
@@ -17,16 +17,15 @@ export function everyone(wings) {
 }
 
 /**
- * Gives everyone a place, as a map from key to { ...agent, desk, spot }.
- * `desk` is their own desk, if the wing has room for one. `spot` is a place in a shared corner, or null while they are at their desk.
+ * Gives everyone a place, as a map from key to { ...agent, desk, at, spot }.
+ * `desk` is their own desk, if there is room for one, and `at` the wing it stands in, because a full office borrows desks elsewhere. `spot` is a place in a shared corner, or null while they are at their desk.
  * Pass the last answer in, so that nobody has to move because of somebody else. Only the line moves up.
  */
 export function seat(room, wings, before = new Map()) {
   const people = everyone(wings), free = new Map(room.spots.map((s) => [s.id, s])), result = new Map();
-  const desks = room.islands.map(() => 0), order = [...people].sort((a, b) => a.wing - b.wing || !!b.boss - !!a.boss || a.order - b.order);
-  for (const p of order) {
-    const isle = room.islands.find((i) => i.wing === p.wing), n = desks[p.wing]++;
-    result.set(p.key, { ...p, desk: isle.used > n ? isle.seats[n] : null, spot: null });
+  for (const own of [...room.islands].sort((a, b) => a.wing - b.wing)) {
+    const desks = [own, ...room.islands.filter((i) => i.guest?.wing === own.wing).sort((a, b) => a.wing - b.wing)].flatMap((isle) => (isle === own && isle.guest ? [] : isle.seats.slice(0, isle.used).map((desk) => ({ desk, at: isle.wing }))));
+    seatOrder(people.filter((p) => p.wing === own.wing)).forEach((p, n) => result.set(p.key, { ...p, ...(desks[n] ?? { desk: null, at: p.wing }), spot: null }));
   }
   const wanting = (kind) => [...result.values()].filter((p) => WANTS[p.state] === kind);
   const take = (p, spot) => { p.spot = spot; free.delete(spot.id); };

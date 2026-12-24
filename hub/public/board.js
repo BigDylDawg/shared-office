@@ -77,6 +77,7 @@ function cardFor(c, p) {
   const sent = ({ going, why }) => (going ? `${going} is getting it now. Open Munder Difflin to see it.` : BLOCKED[why]);
   if (c.state === 'doing' && c.yours && !c.given && boss) act(`Send to ${agents.some((a) => a.name === c.agent) ? c.agent : boss}`, 'send', sent);
   if (c.state === 'checking' && !c.yours && !c.next?.empty && p.repo?.startsWith('https://github.com/')) act('Have Claude read it', 'send', ({ going, why }) => (going ? 'Claude is reading it on your computer. The answer comes to you in Telegram.' : BLOCKED[why]));
+  if (c.canHelp) act('Offer help', 'help', ({ owner }) => `I asked ${owner}. If they say yes, a part of it becomes a card for you.`);
   if (c.state === 'doing' && may) { if (!p.watched) act('Ready to check', 'ready', 'Someone else can check it now.'); act('Put back', 'put-back', c.agent && c.yours ? `Back on the board. If ${c.agent} already has it, tell them to stop.` : 'Back on the board.'); }
   if (c.state === 'checking') { if ((!c.yours || alone) && !c.next?.empty) act('Looks good', 'done', 'Done.', () => ({ version: c.work?.version ?? null })); act('Not yet', 'not-yet', 'Back to Doing.'); }
   if (c.state === 'checking' && c.next?.empty && p.youLead && (!c.yours || alone)) { const b = button('Done anyway', () => { if (confirm(`I can't see any finished work for "${c.title}" on GitHub. Cards that wait for it will go ahead. Call it done anyway?`)) change('/api/card', { id: c.id, action: 'done', anyway: true }, 'Done.'); }, `Done anyway: ${c.title}`); b.className = 'quiet'; row.append(b); }
