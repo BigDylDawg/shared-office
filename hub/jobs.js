@@ -29,7 +29,7 @@ export function nowLine(text) {
   const clean = said.replace(/\S*\\\S*/g, 'a folder').replace(/(^|[\s("'])~?\/[\w.-]+\/\S*/g, '$1a folder').replace(/\S+@\S+\.\w+/g, 'an address').replace(/[\w-]{25,}/g, 'a code').replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
   return clean.length <= 120 ? clean : `${clean.slice(0, 120).replace(/\s+\S*$/, '')}…`;
 }
-const olderThan = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)), at = x.findIndex((n, i) => n !== y[i]); return at >= 0 && x[at] < y[at]; };
+export const olderThan = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)), at = x.findIndex((n, i) => n !== y[i]); return at >= 0 && x[at] < y[at]; };
 const markOf = (text) => `ok-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
 
 export class Jobs {

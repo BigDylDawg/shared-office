@@ -22,7 +22,7 @@ async function office(t, { claude = true, version = '0.8.0' } = {}) {
   const reply = async (from, text, to, more = {}) => { const n = tg.write(from, text, GROUP, { reply_to_message: { message_id: to }, ...more }); await settle(); return n; };
   /** What Claude on Dylan's computer was asked, and its answer. */
   const job = () => { const j = jobs.next(pc.id); return j?.kind === 'sort' ? j : null; }, answer = async (text) => { const j = job(); jobs.answer(pc.id, j.id, 'reading'); jobs.answer(pc.id, j.id, text === null ? 'failed' : 'read', text); await settle(); return j; };
-  const marks = () => tg.calls.filter((c) => c.method === 'setMessageReaction').map((c) => [c.message_id, c.reaction[0].emoji]), cards = (id, me = dylan) => projects.view(me).find((p) => p.id === id)?.cards ?? [], fresh = (me = dylan) => projects.view(me).find((p) => p.shelf)?.cards ?? [];
+  const marks = () => tg.calls.filter((c) => c.method === 'setMessageReaction').map((c) => [c.message_id, c.reaction[0]?.emoji ?? null]), cards = (id, me = dylan) => projects.view(me).find((p) => p.id === id)?.cards ?? [], fresh = (me = dylan) => projects.view(me).find((p) => p.shelf)?.cards ?? [];
   await settle(); return { tg, hub, store, projects, jobs, ideas, pc, beat, dylan, rob, tess, trip, diary, garden, who, settle, said, group: () => said(GROUP.id), buttons, press, ask, reply, job, answer, marks, cards, fresh, last: (id) => said(id).at(-1) };
 }
 
@@ -31,7 +31,7 @@ test('Claude finds the right project, and an idea from someone in it goes on the
   assert.deepEqual(o.buttons(o.last(10)), [`ideas:ask:${o.trip}`, `ideas:ask:${o.diary}`, 'ideas:new:0']);
   const asked = await o.ask(); assert.match(o.group().at(-1).text, /^What would you like in Trip\? Reply to this message/);
   const n = await o.reply(o.who.rob, 'A map of the beaches', asked); assert.deepEqual(o.marks(), [[n, '👀']]); assert.equal(o.cards(o.trip).length, 0);
-  const j = await o.answer('1\nWhy: it is about the trip.'); assert.deepEqual([j.idea, j.asked, j.projects.map((p) => p.name)], ['A map of the beaches', 'Trip', ['Trip', 'Diary']], 'and nothing about who said it, or projects Dylan is not in');
+  const j = await o.answer('1\nWhy: it is about the trip.'); assert.deepEqual([j.idea, j.asked, j.projects.map((p) => p.name)], ['A map of the beaches', 'Trip', ['Trip', 'Diary', 'Just chat, not an idea']], 'and nothing about who said it, or projects Dylan is not in');
   assert.deepEqual(o.cards(o.trip).map((c) => [c.title, c.note, c.state, c.madeBy]), [['A map of the beaches', 'Idea from Rob.', 'todo', 'Rob']]);
   assert.deepEqual(o.marks().at(-1), [n, '👍']); assert.equal(o.group().length, 1, 'no words in the group'); assert.equal(o.last(20).text, 'Your idea is on the Board, in Trip: A map of the beaches');
 });
@@ -136,4 +136,31 @@ test('a card keeps every word of a long idea', () => {
   assert.deepEqual(cardFrom(long, 'Rob'), { title: 'Put a pond by the door', note: `${long} (Idea from Rob.)` });
   const flat = 'ducks '.repeat(80).trim(), card = cardFrom(flat, 'Rob'); assert.ok(card.title.length <= 80 && card.title.endsWith('...')); assert.ok(card.note.startsWith(flat));
   assert.ok(cardFrom('y'.repeat(500), 'n'.repeat(60)).note.length <= 600);
+});
+
+test('a reply to anything the bot said in the group counts, and Claude leaves out what is just chat', async (t) => {
+  const o = await office(t), me = { id: 1, is_bot: true, username: 'TestOfficeBot' }, to = (from, text, more = {}) => o.reply(from, text, 900, { reply_to_message: { message_id: 900, from: me, text: 'The game is out. Play it here.' }, ...more });
+  const n = await to(o.who.rob, 'Make the map bigger'); assert.deepEqual(o.marks(), [[n, '👀']]); const j = await o.answer('1\nWhy: the map is in Trip.');
+  assert.equal(j.idea, 'Make the map bigger (They wrote this as a reply to the bot of their shared office, which said: "The game is out. Play it here.")'); assert.equal(j.asked, null); assert.equal(j.projects.at(-1).name, 'Just chat, not an idea');
+  assert.deepEqual(o.cards(o.trip).map((c) => [c.title, c.note]), [['Make the map bigger', 'Idea from Rob.']], 'the card has only what Rob wrote'); assert.deepEqual(o.marks().at(-1), [n, '👍']);
+  const chat = await to(o.who.zed, 'lol nice'); await o.answer('3\nWhy: nothing to change.'); assert.deepEqual(o.marks().slice(-2), [[chat, '👀'], [chat, null]]);
+  assert.deepEqual({ ...o.store.sql('SELECT name, text, post, telegram_id, state FROM idea WHERE id = 2').get() }, { name: '', text: '', post: null, telegram_id: 0, state: 'no' }, 'nothing of it is kept');
+  assert.equal(o.said(10).length, 0, 'and nobody is asked about it'); assert.equal(o.group().length, 0);
+  await to(o.who.rob, '@TestOfficeBot add a legend'); await o.answer('1'); assert.equal(o.cards(o.trip).at(-1).title, 'add a legend');
+  await to(o.who.zed, '@TestOfficeBot how do I get in'); assert.equal(o.job(), null); assert.match(o.group().at(-1).text, /^To get your invite/);
+});
+
+test('replies to other people, to other bots and without words are left alone', async (t) => {
+  const o = await office(t), other = (from) => ({ reply_to_message: { message_id: 901, from, text: 'Hi' } });
+  await o.reply(o.who.rob, 'Do it differently', 901, other(o.who.zed)); await o.reply(o.who.rob, 'Do it differently', 901, other({ id: 5, is_bot: true, username: 'OtherBot' }));
+  await o.reply(o.who.rob, '😂', 900, { reply_to_message: { message_id: 900, from: { id: 1, is_bot: true, username: 'TestOfficeBot' }, text: 'Hi' } }); await o.reply(o.who.rob, undefined, 900, { reply_to_message: { message_id: 900, from: { id: 1, is_bot: true, username: 'TestOfficeBot' }, text: 'Hi' } });
+  assert.equal(o.job(), null); assert.deepEqual(o.marks(), []); assert.equal(o.group().length, 0); assert.equal(o.store.sql('SELECT count(*) AS n FROM idea').get().n, 0);
+});
+
+test('while Claude is away a reply waits quietly. After half a day a person picks, and /idea is never taken for chat', async (t) => {
+  const o = await office(t, { claude: false }), to = (text) => o.reply(o.who.rob, text, 900, { reply_to_message: { message_id: 900, from: { id: 1, is_bot: true, username: 'TestOfficeBot' }, text: 'Hi' } });
+  await to('Bigger letters'); o.ideas.look(); await o.settle(); assert.equal(o.said(10).length, 0);
+  o.store.sql('UPDATE idea SET added = added - 13 * 3600000').run(); o.ideas.look(); await o.settle(); assert.match(o.last(10).text, /^Rob has an idea:\n\nBigger letters\n\nWhere should it go/);
+  const asked = await o.ask(); o.beat(); await o.reply(o.who.rob, '/idea Louder horn', asked); let j = o.job(); while (j && j.idea !== 'Louder horn') { o.jobs.answer(o.pc.id, j.id, 'reading'); o.jobs.answer(o.pc.id, j.id, 'read', '1'); o.ideas.look(); j = o.job(); }
+  assert.deepEqual(j.projects.map((p) => p.name), ['Trip', 'Diary']);
 });
