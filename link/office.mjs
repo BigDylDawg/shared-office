@@ -4,8 +4,7 @@
 //
 // It sends:       the names, roles and working/idle state of the agents you picked. If you picked the office
 //                 manager, its temps are counted too, as "Temp", without the names it gave them.
-//                 While an agent builds a card, the short "Now:" lines it writes about it, and the new cards it writes for the Board.
-//                 The friends in that project can see both.
+//                 While an agent builds a card, the short "Now:" lines it writes about it, for the friends in that project.
 // It never sends: folder paths, files, agent memory, usage, costs, AI logins, or agents you did not pick.
 // It receives:    cards you took, and jobs you pressed Send on, for one agent you picked. Only if you turned that on here,
 //                 and only while the app asks before it acts. It puts them in that agent's inbox and nowhere else.
