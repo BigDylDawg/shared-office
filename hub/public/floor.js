@@ -1,4 +1,5 @@
 import { $, connect, el } from '/live.js';
+import { borrow, guestSign } from '/scene/layout.js';
 import { openScene } from '/scene/scene.js';
 import { WINGS } from '/scene/wings.js';
 
@@ -13,9 +14,12 @@ function ago(time) {
   if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
   return `${Math.round(minutes / 1440)} days ago`;
 }
+/** Who borrows this wing, because their own is full. */
+const guestIn = (w) => borrow(floor.wings)[w.wing];
 function lineFor(w) {
-  if (!w.name) return 'Nobody has this wing yet';
-  if (w.computer === 'none') return 'No computer connected yet';
+  const guest = ['none', undefined].includes(w.computer) ? guestIn(w) : null, desks = guest ? ` ${guestSign(guest)} use the desks` : '';
+  if (!w.name) return guest ? `Nobody has this wing yet.${desks}` : 'Nobody has this wing yet';
+  if (w.computer === 'none') return `No computer connected yet${guest ? `.${desks}` : ''}`;
   if (w.computer === 'offline') return `Offline, last seen ${ago(w.lastSeen)}`;
   if (w.app === 'closed') return 'Online, app closed';
   if (w.app === 'unreadable') return 'Online, but the link needs an update';
@@ -42,7 +46,7 @@ function glance(cards, w) {
 }
 
 // ---- the picture, with a button over each wing and a link over the board
-const doors = WINGS.map((look, i) => { const door = el('button'); Object.assign(door, { type: 'button', hidden: true, onclick: () => show(i) }); $('stage').append(door); return door; });
+const doors = WINGS.map((look, i) => { const door = el('button'); Object.assign(door, { type: 'button', hidden: true, onclick: () => show(floor.wings[i].name ? i : guestIn(floor.wings[i]).wing) }); $('stage').append(door); return door; });
 const toBoard = Object.assign(el('a'), { href: '/board', title: 'Open the Board' }); toBoard.setAttribute('aria-label', 'The shared board. Open the Board'); $('stage').append(toBoard);
 const spare = () => { const { paddingLeft, paddingRight } = getComputedStyle($('live')); return Math.max(0, $('live').clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)); };
 const scene = openScene($('building'), { space: spare, onPlan(room) {
@@ -58,9 +62,10 @@ function writeDoors() {
   floor.wings.forEach((w, i) => {
     const cards = w.name && !away(w) ? current(w) : [], stuck = away(w) ? [] : (w.agents ?? []).filter((a) => a.state === 'stuck');
     const said = stuck.length ? `${stuck[0].name} ${stuck.length > 1 ? `and ${stuck.length - 1} more are` : 'is'} stuck` : cards.length ? `${cards[0].title}: ${nowOf(cards[0], w).text}` : w.name && (away(w) || !w.agents.length) ? lineFor(w) : '';
-    doors[i].hidden = !w.name; doors[i].title = w.name ? `See what ${w.name}'s office is doing` : '';
+    const guest = guestIn(w), whose = w.name ?? guest?.name;
+    doors[i].hidden = !whose; doors[i].title = whose ? `See what ${whose}'s office is doing` : '';
     if (doors[i].dataset.said !== said) { doors[i].dataset.said = said; doors[i].replaceChildren(...(said ? [el('span', said, stuck.length ? 'stuck' : '')] : [])); if (said) doors[i].place?.(doors[i].firstChild); }
-    doors[i].setAttribute('aria-label', `${w.name}'s wing. ${said ? `${said}. ` : ''}See details`);
+    doors[i].setAttribute('aria-label', `${w.name ? `${w.name}'s wing` : guest ? guestSign(guest) : 'Free wing'}. ${said ? `${said}. ` : ''}See details`);
   });
 }
 

@@ -9,7 +9,7 @@ const LEAN = 0.0006; // how much tall things lean away from the middle
 export const WALL = 112; // how high the walls are
 const TOP = 130; // where the back wall meets the floor
 export const ISLAND = { w: 348, h: 214, low: 130 }; // a wing's own part of the floor, with two rows of desks or one
-export const MOST = 8; // desks in one wing. The rest are counted on a sign, and named in the list below the picture
+export const MOST = 8; // desks in one wing. Whoever doesn't fit borrows desks elsewhere, see `borrow`
 export const DESK = { d: 20, h: 30 };
 export const PANEL = { y: 40, d: 5, h: 40 }; // the low wall behind a wing. It holds the owner's sign and the note
 const TAG = { w: 84, h: 27 }; // the name under somebody who isn't at a desk
@@ -20,8 +20,28 @@ const TWO_ROWS = [[0, 0], [1, 1], [2, 0], [0, 1], [1, 0], [2, 1]], ONE_ROW = [[0
 /** Is there anybody to show? A wing that is free or away has no agents on the floor. */
 export const look = (w) => (!w?.name ? 'free' : w.computer === 'none' ? 'boxes' : w.computer !== 'online' ? 'away' : w.app === 'closed' ? 'closed' : w.app !== 'open' ? 'update' : 'open');
 
-function island(wing, x, y, { tall, middle }) {
-  const agents = look(wing) === 'open' ? wing.agents.length : 0, low = tall && agents <= 3, four = agents > 6;
+/**
+ * Who borrows which wing, as a list with { wing, name, count, temps } or null for each wing.
+ * An office with more people than desks gets the wings nobody has, then those whose owner never connected a computer. Friends who are only away keep theirs.
+ * Everyone who needs space gets one wing before anybody gets a second.
+ */
+export function borrow(wings) {
+  const guests = wings.map(() => null), spare = ['free', 'boxes'].flatMap((how) => wings.flatMap((w, i) => (look(w) === how ? [i] : [])));
+  const full = wings.flatMap((w, i) => (look(w) === 'open' && w.agents.length > MOST ? [{ wing: i, name: w.name, left: w.agents.length - MOST, temps: seatOrder(w.agents).slice(MOST).every((a) => a.temp) }] : []));
+  while (spare.length && full.some((f) => f.left > 0)) for (const f of full) if (f.left > 0 && spare.length) {
+    const count = Math.min(MOST, f.left);
+    guests[spare.shift()] = { wing: f.wing, name: f.name, count, temps: f.temps };
+    f.left -= count;
+  }
+  return guests;
+}
+/** Who gets the first desk of a wing, the second, and so on: whoever runs it, then the others, and the temps last. */
+export const seatOrder = (agents) => agents.map((a, i) => [a, a.order ?? i]).sort(([a, i], [b, j]) => !!b.boss - !!a.boss || !!a.temp - !!b.temp || i - j).map(([a]) => a);
+/** What it says on a wing that is borrowed. */
+export const guestSign = (guest) => `${guest.name}'s ${guest.temps ? 'temps' : 'extras'}`;
+
+function island(wing, x, y, { tall, middle, guest, more }) {
+  const agents = guest?.count ?? (look(wing) === 'open' ? wing.agents.length : 0), low = tall && agents <= 3, four = agents > 6;
   const w = four ? 80 : 104, seat = ([col, row]) => {
     const left = x + (four ? 8 : 10) + col * (four ? 84 : 112), base = y + 122 + row * 84, lean = (left + w / 2 - middle) * DESK.h / 2 * LEAN;
     return { x: left, y: base, w, name: { x: left + 4 + lean, y: base - DESK.h + 2, w: w - 8, h: DESK.h - 4 } };
@@ -31,7 +51,8 @@ function island(wing, x, y, { tall, middle }) {
   return {
     x, y, w: ISLAND.w, h: low ? ISLAND.low : ISLAND.h, low,
     sign: { x: x + 4, y: y + 2, w: 126, h: 34 }, note: { x: x + 148, y: y + 1, w: 196, h: 36 }, mark: { x: x + 137, y: y + 13 },
-    seats: spots.slice(0, shown).map(seat), used: desks, decor: rest.map((s) => ({ x: s.x + s.w / 2, y: s.y - 4 })), more: Math.max(0, agents - MOST),
+    seats: spots.slice(0, shown).map(seat), used: desks, decor: rest.map((s) => ({ x: s.x + s.w / 2, y: s.y - 4 })), more, guest,
+    how: guest ? 'open' : look(wing), like: guest && !wing.name ? guest.wing : wing.wing, // whose colours and things it has
   };
 }
 
@@ -76,7 +97,8 @@ export const kindFor = (width) => (width >= 1000 ? 'wide' : width >= 600 ? 'squa
 /** Everything about the room: where the wings, places, desks, names and people go. */
 export function plan(kind, wings) {
   const stuck = wings.flatMap((w) => w.agents ?? []).filter((a) => a.state === 'stuck').length, middle = { wide: 600, square: 415, tall: 210 }[kind];
-  const room = arrange[kind](wings, (i, x, y) => ({ wing: i, ...island(wings[i], x, y, { tall: kind === 'tall', middle }) }), { stuck });
+  const guests = borrow(wings), more = (i) => (look(wings[i]) === 'open' ? Math.max(0, wings[i].agents.length - MOST - guests.reduce((n, g) => n + (g?.wing === i ? g.count : 0), 0)) : 0);
+  const room = arrange[kind](wings, (i, x, y) => ({ wing: i, ...island(wings[i], x, y, { tall: kind === 'tall', middle, guest: guests[i], more: more(i) }) }), { stuck });
   const spots = room.places.flatMap(([place, x, y, options], n) => place.spots(options).map((s, i) => {
     const px = x + s.x, py = y + s.y, tag = { x: x + (s.tag?.x ?? s.x) - TAG.w / 2, y: y + (s.tag?.y ?? s.y + 4), ...TAG };
     return { ...s, id: `${n}.${i}`, x: px, y: py, tag, ...(s.lying ? { lies: y + s.over } : {}) }; // `lies` is the front of the thing they sleep on

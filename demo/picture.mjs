@@ -1,7 +1,7 @@
 // Takes pictures of a pretend office, so you and your agent can see what a change looks like. Needs Chrome, Chromium or Edge.
 //   npm run picture                  every view, into pictures/
 //   npm run picture floor            only that view: floor, floor-later, floor-dark, details, phone, board, board-phone, board-new, floor-laptop
-//                                    or floor-full (everybody is in, with long names)
+//                                    floor-full (everybody is in, with long names) or floor-temps, phone-temps (more temps than desks)
 //   SCALE=2 npm run picture floor    twice as sharp, to look at small things
 // Nothing here touches a real office. It uses a temporary folder, a temporary browser profile and no AI.
 import { spawn } from 'node:child_process';
@@ -15,7 +15,7 @@ const browsers = [process.env.CHROME, '/opt/google/chrome/chrome', '/usr/bin/goo
   ...['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap((k) => (process.env[k] ? [join(process.env[k], 'Google/Chrome/Application/chrome.exe'), join(process.env[k], 'Microsoft/Edge/Application/msedge.exe')] : []))];
 const browser = browsers.find((b) => b && existsSync(b));
 if (!browser) { console.error('I need Chrome, Chromium or Edge for this. If you have one, put its full path in CHROME.'); process.exit(1); }
-const VIEWS = { floor: ['/', 1240, 900], 'floor-later': ['/', 1240, 900, { wait: 8500 }], 'floor-dark': ['/', 1240, 900, { dark: true }], details: ['/#dylan', 1240, 900], phone: ['/', 412, 2600], board: ['/board#1', 1240, 1300], 'board-phone': ['/board#1', 412, 2600], 'board-new': ['/board#2', 1240, 760], 'floor-laptop': ['/', 1366, 650], 'floor-full': ['/', 1240, 900, { full: true }] };
+const VIEWS = { floor: ['/', 1240, 900], 'floor-later': ['/', 1240, 900, { wait: 8500 }], 'floor-dark': ['/', 1240, 900, { dark: true }], details: ['/#dylan', 1240, 900], phone: ['/', 412, 2600], board: ['/board#1', 1240, 1300], 'board-phone': ['/board#1', 412, 2600], 'board-new': ['/board#2', 1240, 760], 'floor-laptop': ['/', 1366, 650], 'floor-full': ['/', 1240, 900, { full: true }], 'floor-temps': ['/', 1240, 900, { temps: true, wait: 9000 }], 'phone-temps': ['/', 412, 2700, { temps: true }] };
 const asked = process.argv.slice(2).filter((a) => VIEWS[a]), out = resolve(process.env.PICTURES ?? 'pictures'), temp = mkdtempSync(join(tmpdir(), 'office-picture-'));
 mkdirSync(out, { recursive: true });
 
@@ -29,6 +29,7 @@ const STAFF = [
 ];
 const computers = people.map((m) => { store.sql('INSERT INTO computer (member_id, public_key, added, last_seen) VALUES (?, ?, ?, ?)').run(m.id, `k${m.id}`, 1, Date.now() - 3 * 3600_000); return store.computerOf(m.id); });
 const FULL = [[1, 24, 'Documentation Writer'], [2, 7, 'Bartholomew the'], [3, 6, 'ABCDEFGHIJKLMNOPQRSTU'], [4, 4, 'Reviewer of long docs']].map(([k, n, name]) => Array.from({ length: n }, (_, i) => [`${name} ${i + 1}`, i ? 0 : 1, ['working', 'idle', 'stuck', 'asleep', 'unknown'][i * k % 5]]));
+const TEMPS = [[["Dylan's Office Manager", 1, 'working'], ...Array.from({ length: 13 }, (_, i) => [i ? `Temp ${i + 1}` : 'Temp', 0, i % 6 === 5 ? 'idle' : 'working', 1])], STAFF[1], STAFF[2]];
 let staff = STAFF;
 const beat = () => staff.forEach((team, i) => { jobs.heard(computers[i], 'yes', true, true); floor.report(computers[i].id, { app: 'open', agents: team.map(([name, boss, state, temp]) => ({ name, boss: !!boss, role: temp ? `helps ${team[0][0]}` : '', ...(temp ? { temp: true } : {}), state })) }); });
 beat(); const beating = setInterval(beat, 3000);
@@ -54,8 +55,8 @@ const ws = new WebSocket(address), waiting = new Map(), problems = []; let n = 0
 ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) { const { ok, no } = waiting.get(m.id) ?? {}; waiting.delete(m.id); m.error ? no?.(new Error(m.error.message)) : ok?.(m.result); } else if (m.method === 'Network.responseReceived' && m.params.response.status >= 400) problems.push(`${new URL(m.params.response.url).pathname} didn't load (${m.params.response.status}).`); else if (m.method === 'Network.loadingFailed' && !m.params.canceled && !/ERR_ABORTED/.test(m.params.errorText)) problems.push(`A file didn't load: ${m.params.errorText}`); else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text); else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((x) => x.description ?? x.value).join(' ')); };
 const send = (method, params = {}, sessionId) => new Promise((ok, no) => { waiting.set(++n, { ok, no }); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
 for (const name of asked.length ? asked : Object.keys(VIEWS)) { // one after another, because only the tab in front draws at full speed
-  const [path, width, height, { wait = 700, dark = false, full = false } = {}] = VIEWS[name], { targetId } = await send('Target.createTarget', { url: 'about:blank' }), { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }), tab = (method, params) => send(method, params, sessionId);
-  staff = full ? FULL : STAFF; beat();
+  const [path, width, height, { wait = 700, dark = false, full = false, temps = false } = {}] = VIEWS[name], { targetId } = await send('Target.createTarget', { url: 'about:blank' }), { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }), tab = (method, params) => send(method, params, sessionId);
+  staff = full ? FULL : temps ? TEMPS : STAFF; beat();
   await tab('Runtime.enable'); await tab('Page.enable'); await tab('Network.enable'); await tab('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: Number(process.env.SCALE) || 1, mobile: width < 600 });
   await tab('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] }); await tab('Page.navigate', { url: `http://127.0.0.1:${front.address().port}${path}` });
   const { result } = await tab('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => { const end = Date.now() + 8000; while (Date.now() < end && !document.querySelector('#wings .now, #groups li')) await new Promise((r) => setTimeout(r, 50)); await document.fonts.ready; await new Promise((r) => setTimeout(r, ${wait})); return !!document.querySelector('#wings .now, #groups li'); })()` });

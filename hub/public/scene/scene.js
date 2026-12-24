@@ -11,7 +11,7 @@
 //
 // It has one clock. It stops when nobody can see the picture, and it only repaints the parts that changed.
 import { PAPER, darker, mix, pen } from './draw.js';
-import { SPACES, kindFor, look, nameSpaces, plan, spaceFor } from './layout.js';
+import { SPACES, guestSign, kindFor, look, nameSpaces, plan, spaceFor } from './layout.js';
 import { fit, inWing } from './names.js';
 import { paintLight } from './light.js';
 import { floorPlan } from './paths.js';
@@ -59,18 +59,18 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
 
   // ---- what there is to paint
   const sitterOf = (wing) => (n) => {
-    for (const p of people.values()) if (p.who.wing === wing && p.desk && p.seat === n && !p.leaving) return { who: p.who, here: !p.way && !p.spot };
+    for (const p of people.values()) if (p.who.at === wing && p.desk && p.seat === n && !p.leaving) return { who: p.who, here: !p.way && !p.spot };
     return null;
   };
   function furnish() {
     items = [];
     const from = (what, list) => items.push(...list.map((item) => ({ ...item, what })));
-    room.islands.forEach((isle) => from(`Wing ${isle.wing + 1}`, wingPlace.things(isle, WINGS[isle.wing], look(office.wings[isle.wing]), sitterOf(isle.wing))));
+    room.islands.forEach((isle) => from(`Wing ${isle.wing + 1}`, wingPlace.things(isle, WINGS[isle.like], isle.how, sitterOf(isle.wing))));
     room.places.forEach(([place, x, y, options], i) => from(`Place ${i + 1}`, place.things(x, y, office, options)));
     if (room.clock) items.push({ y: room.floor.y - 1, box: [room.clock - 12, room.floor.y - 104, 24, 40], rate: () => 0.05, paint: (tools) => hands(tools, room.clock, room.floor.y, new Date()) });
     for (const item of items) { item.still = !item.rate; const [x, y, w, h] = item.box; item.box = [x - 6, y - 6, w + 12, h + 12]; } // a little air, because things lean
     items.sort((a, b) => a.y - b.y);
-    const solid = [...room.islands.flatMap((isle) => wingPlace.solid(isle, WINGS[isle.wing], look(office.wings[isle.wing]))), ...room.places.flatMap(([place, x, y, options]) => place.solid(options).map((s) => ({ ...s, x: s.x + x, y: s.y + y })))];
+    const solid = [...room.islands.flatMap((isle) => wingPlace.solid(isle, WINGS[isle.like], isle.how)), ...room.places.flatMap(([place, x, y, options]) => place.solid(options).map((s) => ({ ...s, x: s.x + x, y: s.y + y })))];
     route = floorPlan(room.floor, solid, nameSpaces(room));
   }
   function layer(name, work, part = 1) {
@@ -82,12 +82,12 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     layer('ground', (tools) => {
       paintRoom(tools, room, { evening });
       room.places.forEach(([place, x, y, options], i) => tools.safely(`Place ${i + 1}`, () => place.ground?.(tools, x, y, office, options)));
-      room.islands.forEach((isle) => tools.safely(`Wing ${isle.wing + 1}`, () => wingPlace.ground(tools, isle, WINGS[isle.wing], look(office.wings[isle.wing]))));
+      room.islands.forEach((isle) => tools.safely(`Wing ${isle.wing + 1}`, () => wingPlace.ground(tools, isle, WINGS[isle.like], isle.how)));
     });
-    layer('glow', (glow) => layer('dim', (dim) => paintLight(dim, glow, room, office.wings, { evening, hour: new Date().getHours() + new Date().getMinutes() / 60 }), 0.5), 0.5);
+    layer('glow', (glow) => layer('dim', (dim) => paintLight(dim, glow, room, { evening, hour: new Date().getHours() + new Date().getMinutes() / 60 }), 0.5), 0.5);
     signs = room.islands.flatMap((isle) => {
-      const w = office.wings[isle.wing], look_ = WINGS[isle.wing];
-      return [{ isle, wing: look_, free: !w.name, text: w.name ?? 'Free' }];
+      const { name } = office.wings[isle.wing];
+      return [{ isle, wing: WINGS[isle.like], free: !name && !isle.guest, text: name ?? (isle.guest ? guestSign(isle.guest) : 'Free') }];
     });
   }
 
@@ -95,7 +95,7 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
   function settle(jump) {
     const now = seat(room, office.wings, before);
     for (const [key, p] of now) {
-      const colour = WINGS[p.wing].a, known = people.get(key), to = p.spot ? [p.spot.x, p.spot.y] : p.desk ? chairOf(p.desk) : null, isle = room.islands.find((i) => i.wing === p.wing);
+      const colour = WINGS[p.wing].a, known = people.get(key), to = p.spot ? [p.spot.x, p.spot.y] : p.desk ? chairOf(p.desk) : null, isle = room.islands.find((i) => i.wing === p.at);
       if (!to) { people.delete(key); continue; } // counted on the sign of the wing
       const same = known && !!known.who.boss === !!p.boss && !!known.who.temp === !!p.temp;
       const who = { ...p, looks: same ? known.who.looks : lookOf(p.name, colour, p) }, next = { who, spot: p.spot, desk: p.desk, seat: isle.seats.indexOf(p.desk), leaving: false };
@@ -106,7 +106,7 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     }
     for (const [key, p] of people) if (!now.has(key)) {
       if (jump || p.leaving) { if (jump) people.delete(key); continue; }
-      const { door } = room.islands.find((i) => i.wing === p.who.wing);
+      const { door } = room.islands.find((i) => i.wing === p.who.at);
       p.leaving = true;
       p.spot = p.desk = null;
       p.way = route([p.x, p.y], [door.x, door.y]).slice(1);
@@ -270,7 +270,7 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     for (const p of people.values()) {
       const { who } = p, colours = WINGS[who.wing];
       if (p.desk && !p.leaving) {
-        const isle = room.islands.find((i) => i.wing === who.wing), space = p.desk.name;
+        const isle = room.islands.find((i) => i.wing === who.at), space = p.desk.name;
         const said = () => tools.lines(words(tools, inWing(who.name, who.owner), 'desk', space), space.x + space.w / 2, space.y + space.h / 2, who.boss ? darker(colours.deep, 0.2) : '#ffffff');
         if (isle && hit(boxed(space))) p.spot || p.way ? tools.faded(0.72, said) : said(); // quieter while they're somewhere else, because their name is there too
       }
@@ -325,7 +325,7 @@ export function openScene(canvas, { onPlan = () => {}, space = () => canvas.clie
     const next = kindFor(space()), high = room?.h, was = kind;
     kind = next; room = plan(kind, office.wings); onPlan(room); scale = scaleNow();
     const moved = kind !== was || room.h !== high; // everything stands somewhere else now, so nobody should walk there
-    const key = JSON.stringify([kind, scale, evening, office.wings.map((w) => [w.name, look(w), Math.min(9, w.agents?.length ?? 0)]), room.h, room.places.some(([p]) => p.waiting?.(office) > 4), office.board, new Date().getHours()]);
+    const key = JSON.stringify([kind, scale, evening, office.wings.map((w) => w.name), room.islands.map((i) => [i.how, i.like, i.guest, i.used, i.more]), room.h, room.places.some(([p]) => p.waiting?.(office) > 4), office.board, new Date().getHours()]);
     if (moved) { bird.x = 0; before = new Map(); }
     furnish(); settle(jump || moved || !running());
     if (key !== built) { built = key; build(); }
