@@ -1,0 +1,14 @@
+# Private to one office, or made by the tools here
+.env*
+!.env.example
+.server
+.deployed*
+data/
+pictures/
+node_modules/
+*.db
+*.db-*
+*.db.part
+*.swp
+*~
+.claude/settings.local.json

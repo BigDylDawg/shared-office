@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/board.js"></script>
+</head>
+<body>
+<header><h1 id="office">Shared office</h1><nav><a href="/">Floor</a><a href="/board" aria-current="page">Board</a></nav><p id="online"></p></header>
+<p id="notice" role="status" hidden></p>
+<main id="live" class="board" hidden>
+  <div id="tabs" role="group" aria-label="Your projects"></div>
+  <p id="said" role="status"></p>
+  <section id="none" hidden><h2>No projects yet</h2><p>Start one below. Only the people you add will see it.</p></section>
+  <section id="project" hidden>
+    <h2 id="name"></h2>
+    <p id="about"></p>
+    <p id="repo">Files: <a rel="noopener noreferrer" target="_blank"></a></p>
+    <button id="take-lead" type="button">Lead this project</button>
+    <form id="new-card">
+      <label>New card <input name="title" required maxlength="120" autocomplete="off"></label>
+      <label>Details. Write After: 1 and 5 if those cards come first. <input name="note" maxlength="600" autocomplete="off"></label>
+      <button>Add card</button>
+    </form>
+    <div id="groups"></div>
+    <details id="manage"><summary>Manage this project</summary><ul id="people"></ul><p id="lead-only-row"><label><input id="lead-only" type="checkbox"> Only the lead adds work. A friend checks each card, and then it comes to you to merge.</label></p><button id="close" type="button">Close project</button></details>
+  </section>
+  <details><summary>Start a new project</summary>
+    <form id="new-project">
+      <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
+      <label>Kind <select name="kind"><option value="code">App or code</option><option value="research">Research or planning</option></select></label>
+      <label>Where its files live, if you have a place <input name="repo" type="url" placeholder="https://github.com/…" autocomplete="off"></label>
+      <fieldset id="new-people"></fieldset>
+      <button>Make project</button>
+    </form>
+  </details>
+</main>
+<main id="signed-out" hidden>
+  <h2>This board is for members</h2>
+  <p>To open it in this browser, get a fresh link one of these ways:</p>
+  <ul><li>Send <code>/floor</code> to the office bot in Telegram.</li><li>Run <code>node office.mjs floor</code> on your connected computer.</li></ul>
+</main>
+<noscript><p>The board needs JavaScript.</p></noscript>
+</body>
+</html>

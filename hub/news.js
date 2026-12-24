@@ -1,0 +1,84 @@
+// What's new, for people who are already in the office. When the hub starts with news nobody has been told about,
+// the bot sends it to everyone, once.
+//
+// To add news: put a new entry at the end with the next number. Keep it to things people will notice.
+// An entry can also have `then`: text, and UPDATE for the commands that update the office program.
+import { message, update } from './setup.js';
+
+const UPDATE = Symbol('update');
+
+export const NEWS = [
+  { id: 1, items: [
+    'Added to a project? I\'ll send you one message to pass to Michael, and he sets everything up for you.',
+    'Taking a card on the board? I\'ll send you the job, ready to hand to your agent.',
+    'Want a different name in the office? Send me /name and the new one.',
+  ] },
+  { id: 2, items: [
+    'Cards you take on the board can go straight to your agent. No more copying. You still see a plan first.',
+    'The Board is easier to read. What\'s being worked on is at the top, and long details fold up.',
+  ], then: [
+    'To turn on the first one, find the window on your computer where the office program is running. Press Ctrl+C there, then paste this:\n',
+    UPDATE,
+    '\nIt asks you one question. Answer yes.',
+  ] },
+  { id: 3, items: ['When someone\'s card is ready to check, I\'ll tell everyone else in the project, with a message for your agent.'] },
+  { id: 4, items: [
+    'Nothing to copy any more. My messages have a button that sends the job to your agent, and if something is in the way, I tell you how to fix it.',
+    'You can press Ready to check, Looks good and Not yet right here in this chat.',
+    'When your agent marks its work ready on GitHub, I move your card for you. The first time, I ask if it\'s yours.',
+    'When Michael gives work to a temp, the temp shows up in your wing, so you don\'t look idle.',
+  ], then: [
+    'For the temps, and to stop copying jobs, update the office program, even if you did it earlier today. In the window where it runs, press Ctrl+C, then paste this. If it asks a question, answer yes:\n',
+    UPDATE,
+  ] },
+  { id: 5, items: [
+    'Checking a friend\'s card? I now tell you what it does, right here. Tap Have Claude read it for a second opinion, and the answer comes back to this chat. You don\'t have to open the app.',
+    'It uses Claude Code on your computer, on your own plan, with no way to run or change anything.',
+  ], then: [
+    'For that button, update the office program once more. Press Ctrl+C in every window where it runs, then paste this in one of them. If it asks a question, answer yes:\n',
+    UPDATE,
+  ] },
+  { id: 6, items: [
+    'Bird War now tests your work by itself. Each time your agent sends work to GitHub, the tests run there.',
+    'If they fail, I tell you before anyone else has to look. When a card is ready to check, I say if its tests passed.',
+    "There's nothing to install or update for this.",
+  ] },
+  { id: 7, items: [
+    "Your agent's plan for a card now comes to this chat. Tap OK and it starts. You don't have to open the app.",
+    'After your OK it does the whole card by itself. If it gets stuck, it asks you here.',
+    'Ready to check is gone from the Board for projects on GitHub, because I move those cards by myself.',
+  ], then: [
+    'For the plans, update the office program. Press Ctrl+C in every window where it runs, then paste this in one of them:\n',
+    UPDATE,
+  ] },
+  { id: 8, items: [
+    'Every card on the Board now says what happens next and whose turn it is. If it\'s yours, that line stands out.',
+    "Checking is now called Waiting for a friend's check. When a friend finishes a card, I ask you here, and one of you taps Looks good or Not yet.",
+    'If cards wait for a check for more than a few hours, I remind you, once a day at most.',
+    'Whoever hosts the office can now merge their own cards in projects they lead without waiting for a friend. The tests have to pass and Claude has to approve the work first.',
+    "There's nothing to install or update for this.",
+  ] },
+  { id: 9, items: [
+    'The Floor now says what each office is working on. Tap a wing for the details: how far each card is, the latest from the agent, and a link to the work. /floor gets you there.',
+    "You only see cards from projects you're in. While an agent builds a card, it writes the short lines itself, for the friends in that project. If you'd rather not have that, tell your agent to stop writing them.",
+    "There's nothing to install or update for this.",
+  ] },
+  { id: 10, items: [
+    'You now decide about your own cards. When your agent has finished one and its tests passed, Claude on your computer reads it, and you get a button here to add it to the project. If Claude has doubts, I ask the others.',
+    'When a card had to wait for another one, its agent now starts by itself as soon as that one is finished.',
+    "Send /waiting to see everything that's waiting for you, with buttons.",
+    "There's nothing to install or update for this.",
+  ] },
+  { id: 11, items: [
+    'Your office manager\'s own questions (ASK ME in the app) can come to this chat now, with its choices as buttons. Only you see them.',
+  ], then: [
+    'If you want that, update the office program. Press Ctrl+C in every window where it runs, paste this in one of them, and answer yes:\n',
+    UPDATE,
+  ] },
+];
+
+/** A message ready to send. `lead` goes in front of it. */
+export function newsMessage(entries, url = '', lead = '') {
+  const last = entries.findLast((e) => e.then), then = last ? ['\n\n', ...last.then.map((part) => (part === UPDATE ? update(url) : part))] : []; // two sets of the same steps would only confuse
+  return message(`${lead}New in the office:\n\n${entries.flatMap((e) => e.items).map((i) => `- ${i}`).join('\n')}`, ...then);
+}

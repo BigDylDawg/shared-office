@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Looks after the hub on a server. Run it from this folder. See docs/SERVER_SETUP.md.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+help() { cat <<'TEXT'
+Use: ./manage <command>
+
+On the server:
+  up                    start the hub, or update it after new code or a changed .env
+  down                  stop the hub (nothing is deleted)
+  logs                  show what the hub has been saying
+  check                 check that everything is working
+  restore <copy>        put a saved copy of the office back
+  github                give the bot a GitHub key, so you can merge from Telegram (github off takes it away)
+
+On your own computer:
+  deploy <user@server>  update the server: copy the code there, restart the hub, check it
+  deploy back           put the version from before the last deploy back
+  send <user@server>    only copy the code to the server (never .env or your data)
+  fetch <user@server>   save a copy of the server's office on this computer
+  After the first time, you can leave out <user@server>. In a git clone, deploy and send take the newest
+  version on GitHub's main, if its tests passed. What is in this folder doesn't matter.
+  unlock [hours]        type your key's passphrase once, and deploy, send and fetch won't ask for 8 hours
+  lock                  forget the key now
+
+Everything else goes to the office itself, such as "./manage floor". See them with: ./manage office
+TEXT
+}
+say() { printf '%s\n' "$*"; }
+fail() { say "$*" >&2; exit 1; }
+hub() { docker compose exec -T hub node hub/admin.js "$@"; }
+setting() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1 | tr -d "\"'\r" || true; }
+running() { [ -n "$(docker compose ps -q --status running hub 2>/dev/null)" ]; }
+need_env() { [ -f .env ] || fail "There is no .env here yet. Make it with: cp .env.example .env && chmod 600 .env"; }
+
+# The server to talk to: the one given, or the last one that worked. It is kept in .server, on this computer only.
+pick_server() {
+  server=${1:-$(cat .server 2>/dev/null || true)}
+  case "$server" in ""|-*) fail "Say which server: ./manage $command ubuntu@<the server's address>" ;; esac
+}
+
+# Holds the unlocked key in memory for a while, for this one server. The passphrase is never saved.
+socket="$HOME/.ssh/office-agent.sock"
+unlocked() { [ -S "$socket" ] && SSH_AUTH_SOCK=$socket ssh-add -l >/dev/null 2>&1; }
+remote() { if unlocked; then SSH_AUTH_SOCK=$socket ssh "$@"; else ssh "$@"; fi; }
+keep_server() { (umask 077; printf '%s\n' "$server" > .server); }
+
+# In a git clone, what goes to the server is a version from GitHub, never what happens to be in this folder.
+# So a branch someone is trying out, or an edit that isn't finished, can't end up live.
+parts='hub link docs manage compose.yaml Dockerfile .dockerignore .env.example package.json README.md'
+version= # stays empty outside a clone, and then the folder itself is sent
+short() { git log -1 --format='%h, "%s"' "$1"; }
+pick_version() {
+  [ -e .git ] || return 0
+  git fetch -q origin main || fail "I couldn't get the newest version from GitHub, so nothing was sent."
+  version=$(git rev-parse --verify -q origin/main) || fail "GitHub has no main branch for this folder, so nothing was sent."
+  command -v gh >/dev/null || fail "I need GitHub's own tool to see if the tests passed. Get it from https://cli.github.com, run: gh auth login, and try again. Nothing was sent."
+  local result live
+  result=$(gh run list -R "$(git remote get-url origin)" --workflow test.yml --commit "$version" --event push --limit 1 --json status,conclusion \
+    --jq 'if length == 0 then "none" elif .[0].status != "completed" then "running" else .[0].conclusion end') || fail "I couldn't ask GitHub if the tests passed, so nothing was sent. Are you signed in? See: gh auth status"
+  case "$result" in
+    success) ;;
+    running) fail "The tests are still running for $(short "$version"). Try again in a minute. Nothing was sent." ;;
+    none) fail "GitHub hasn't run the tests for $(short "$version"), so nothing was sent. If it was merged just now, try again in a minute." ;;
+    *) fail "The tests didn't pass for $(short "$version"), so nothing was sent. See them with: gh run list" ;;
+  esac
+  # Friends' programs say which version they have, so a changed one needs a new number.
+  live=$(tail -1 .deployed 2>/dev/null | cut -d' ' -f1 || true)
+  if [ -n "$live" ] && git cat-file -e "$live:link/office.mjs" 2>/dev/null && ! git diff --quiet "$live" "$version" -- link/office.mjs \
+    && [ "$(git show "$live:link/office.mjs" | grep '^export const VERSION')" = "$(git show "$version:link/office.mjs" | grep '^export const VERSION')" ]; then
+    fail "link/office.mjs changed since the last version that went live, but its VERSION didn't. Raise it first, so people can tell which one they have. Nothing was sent."
+  fi
+  say "Sending $(short "$version")."
+}
+# The versions that went live, oldest first. It is kept in .deployed, on this computer only.
+pick_version_before() {
+  [ -e .git ] || fail "This folder isn't a git clone, so I don't know which version was there before."
+  version=$(tail -2 .deployed 2>/dev/null | cut -d' ' -f1) || true
+  case "$version" in *$'\n'*) version=${version%%$'\n'*} ;; *) fail "I don't know of a version from before the last deploy." ;; esac
+  git cat-file -e "$version^{commit}" 2>/dev/null || fail "The version from before isn't in this clone any more: $version"
+  say "Going back to $(short "$version")."
+}
+went_live() {
+  [ -n "$version" ] || return 0
+  if [ "$1" = back ]; then sed -i.part '$d' .deployed && rm -f .deployed.part
+  elif [ "$(tail -1 .deployed 2>/dev/null | cut -d' ' -f1)" != "$version" ]; then printf '%s %s\n' "$version" "$(date -u +%FT%TZ)" >> .deployed; fi
+}
+# shellcheck disable=SC2086
+pack() { if [ -n "$version" ]; then git archive --format=tar.gz "$version" $parts; else tar -cz $parts; fi; }
+# On the server, the old code goes first, so files that were removed don't stay behind. Only once the new code is all there, and never .env or the data.
+unpack='mkdir -p -m 700 shared-office && cd shared-office && rm -rf .new && mkdir .new && tar -xz --no-same-owner -C .new && [ -f .new/hub/main.js ] && rm -rf hub link docs && cp -R .new/. . && rm -rf .new'
+
+# What the hub last said about the bot. Right after a start it may still be connecting, so this waits a little.
+bot_news() {
+  local news=
+  for _ in $(seq 15); do
+    news=$(docker compose logs --no-log-prefix hub 2>/dev/null | grep -E 'bot is listening|does not accept this bot token|already reading messages' | tail -1 || true)
+    [ -n "$news" ] && break
+    sleep 1
+  done
+  printf '%s' "$news"
+}
+
+wait_until_ready() {
+  for _ in $(seq 30); do
+    curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+check() {
+  local bad=0 only_here=0 url newest
+  good() { say "  ok    $*"; }
+  no() { say "  FIX   $*"; bad=1; }
+  url=$(setting PUBLIC_URL); url=${url%/}
+  if running; then good "The hub is running."; else no "The hub isn't running. Start it with: ./manage up"; fi
+  if curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; then good "It answers on this server."; else no "It doesn't answer on this server. Look at: ./manage logs"; fi
+  case "$url" in
+    http://127.0.0.1:*|http://localhost:*) say "  --    Test mode: only this machine can open the hub, so friends can't connect yet."; only_here=1 ;;
+    https://*)
+      if curl -fsS -m 20 -o /dev/null "$url/healthz" 2>/dev/null; then good "It answers at $url."
+      else no "It doesn't answer at $url. Is that the address \"tailscale serve status\" shows?"; fi ;;
+    *) no "PUBLIC_URL in .env should be the https address from Tailscale. It is: ${url:-empty}" ;;
+  esac
+  if [ -n "$(find .env -perm /077 2>/dev/null)" ]; then no "Other accounts on this server can read .env. Run: chmod 600 .env"; else good "Only you can read .env."; fi
+  if [ "$only_here" = 1 ]; then :
+  elif command -v tailscale >/dev/null; then
+    if tailscale funnel status 2>/dev/null | grep -qi 'funnel on'; then no "Tailscale Funnel is on, so the hub may be open to the whole internet. Run: tailscale funnel reset"
+    else good "It isn't open to the internet."; fi
+  else no "Tailscale isn't installed on this server."; fi
+  if running; then
+    newest=$(hub backups | grep '^office-' | tail -1 || true)
+    if [[ "$newest" == "office-$(date -u +%F).db" || "$newest" == "office-$(date -u -d yesterday +%F).db" ]]; then good "The newest saved copy is $newest."
+    else no "There is no saved copy from today or yesterday. Look at: ./manage logs"; fi
+  fi
+  if [ -z "$(setting TELEGRAM_BOT_TOKEN)" ]; then say "  --    Telegram isn't set up yet."
+  elif bot_news | grep -q 'bot is listening'; then good "The Telegram bot is listening."
+  else no "The Telegram bot isn't listening. Look at: ./manage logs"; fi
+  [ "$bad" = 0 ] && say "Everything looks right." || { say "Fix the lines marked FIX, then run this again."; return 1; }
+}
+
+command=${1:-help}; [ $# -gt 0 ] && shift
+port=$(setting PORT); port=${port:-4170}
+case "$command" in
+  help|-h|--help) help ;;
+  up)
+    need_env; before=; image=$(docker compose config --images 2>/dev/null | head -1 || true)
+    if running; then
+      if curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; then # new code can change the data, so keep a copy from just before
+        mkdir -p -m 700 data
+        (umask 077; hub copy </dev/null > data/before-update.db.part) && mv data/before-update.db.part data/before-update.db || { rm -f data/before-update.db.part; fail "I couldn't save a copy of the office first, so nothing was changed. Look at: ./manage logs"; }
+      fi
+      before=$(docker compose images -q hub 2>/dev/null | head -1 || true)
+      if [ -n "$before" ] && [ -n "$image" ]; then docker tag "$before" "${image%%:*}:before" || before=; else before=; fi
+    fi
+    docker compose build --pull --quiet || fail "The new version couldn't be built, so nothing was changed."
+    docker compose up -d
+    if wait_until_ready; then say "The hub is running."; exit 0; fi
+    docker compose logs --no-log-prefix --tail 15 hub | uniq
+    if [ -n "$before" ]; then
+      docker tag "${image%%:*}:before" "$image" && docker compose up -d --no-build
+      if wait_until_ready; then fail "The new version didn't start, so the one from before is running again. The lines above should say why. If something is missing in the office, put back the copy from just before: ./manage restore data/before-update.db"; fi
+    fi
+    fail "The hub didn't start. The lines above should say why. Fix it, then run: ./manage up" ;;
+  down) docker compose stop hub ;;
+  logs) docker compose logs --no-log-prefix --timestamps --tail 200 hub ;;
+  check) need_env; check ;;
+  github)
+    need_env; key=
+    if [ "${1:-}" != off ]; then
+      say "Paste the key from GitHub and press Enter. Nothing shows while you paste."
+      read -rs key || true; key=${key//[[:space:]]/}
+      case "$key" in ghp_*|gho_*) fail "That kind of key can reach everything you have on GitHub, so I won't use it. Make a fine-grained one, for this project only." ;; esac
+      [[ "$key" =~ ^github_pat_[A-Za-z0-9_]{20,250}$ ]] || fail "That isn't a whole fine-grained key. It starts with github_pat_. Nothing was changed."
+    fi
+    (umask 077; { grep -v '^GITHUB_MERGE_KEY=' .env || true; printf 'GITHUB_MERGE_KEY=%s\n' "$key"; } > .env.part) && mv .env.part .env
+    docker compose up -d --force-recreate hub # so it tries the key again, even if only its settings on GitHub changed
+    wait_until_ready || fail "The hub didn't start. Look at: ./manage logs"
+    if [ -z "$key" ]; then say "The bot has no GitHub key any more. Delete it on GitHub too."; exit 0; fi
+    news=
+    for _ in $(seq 40); do
+      news=$(docker compose logs --no-log-prefix hub 2>/dev/null | grep '^GitHub key: ' | tail -1 || true)
+      [ -n "$news" ] && break; sleep 1
+    done
+    case "$news" in *"can merge."*) say "It works. Look in Telegram." ;; "") fail "The key is saved, but the hub hasn't said if it works. Look at: ./manage logs" ;; *) fail "$news On GitHub, the key needs this project, with Contents set to Read and write." ;; esac ;;
+  restore)
+    need_env; [ $# = 1 ] || fail "Say which copy: ./manage restore office-2027-01-31.db (see them with: ./manage backups)"
+    docker compose stop hub
+    result=0
+    # A file in this folder wins. Otherwise it is the name of a copy the hub saved.
+    if [ -f "$1" ]; then docker compose run --rm -T hub node hub/admin.js restore - < "$1" || result=$?
+    else docker compose run --rm -T hub node hub/admin.js restore "$1" </dev/null || result=$?; fi
+    docker compose up -d
+    [ "$result" = 0 ] || fail "Nothing was restored. The hub is running again with the data it had." ;;
+  deploy)
+    which=newest; if [ "${1:-}" = back ]; then which=back; shift; fi
+    pick_server "$@"
+    if [ "$which" = back ]; then pick_version_before; else pick_version; fi
+    pack | remote "$server" "$unpack && ./manage up && ./manage check" || fail "The update didn't finish. The lines above should say why."
+    keep_server; went_live "$which"
+    if [ "$which" = back ]; then say "The version from before is live again."; else say "The server is up to date."; fi ;;
+  send)
+    pick_server "$@"; pick_version
+    pack | remote "$server" "$unpack"
+    keep_server
+    say "The code is on the server. There, run: cd shared-office && ./manage up" ;;
+  fetch)
+    pick_server "$@"
+    mkdir -p -m 700 data/from-server
+    file="data/from-server/office-$(date +%Y%m%d-%H%M%S).db"
+    (umask 077; remote "$server" 'cd shared-office && ./manage copy' > "$file.part") || { rm -f "$file.part"; fail "The server didn't send a copy."; }
+    [ "$(head -c 15 "$file.part")" = "SQLite format 3" ] || { rm -f "$file.part"; fail "What came back wasn't a copy of an office."; }
+    mv "$file.part" "$file"; keep_server; say "Saved $file" ;;
+  unlock)
+    hours=${1:-8}; [[ "$hours" =~ ^[1-9][0-9]?$ ]] || fail "Say how many hours, from 1 to 99: ./manage unlock 8"
+    pick_server
+    result=0; SSH_AUTH_SOCK=$socket ssh-add -l >/dev/null 2>&1 || result=$?
+    if [ "$result" = 2 ]; then rm -f "$socket"; (umask 077; ssh-agent -a "$socket" >/dev/null) || fail "The key holder didn't start."; fi # 2 means nothing is listening there
+    SSH_AUTH_SOCK=$socket ssh-add -q -D 2>/dev/null || true
+    SSH_AUTH_SOCK=$socket ssh-add -q -t "${hours}h" -h "$server" "$HOME/.ssh/id_ed25519" || fail "The key wasn't unlocked."
+    say "Unlocked for ${hours}h, for $server only. To stop sooner: ./manage lock" ;;
+  lock) if unlocked; then SSH_AUTH_SOCK=$socket ssh-add -q -D; fi; say "Locked. The next deploy will ask for your passphrase." ;;
+  office) hub ;;
+  start|telegram|add|code|floor|list|remove|backups|copy) running || fail "The hub isn't running. Start it with: ./manage up"; hub "$command" "$@" ;;
+  *) help >&2; exit 1 ;;
+esac

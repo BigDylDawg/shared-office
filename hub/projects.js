@@ -1,0 +1,212 @@
+// Projects and their cards. The hub's list is the one true list.
+//
+// The rules:
+//   - Only a project's members can see it. To everyone else, Dylan included, it doesn't exist.
+//   - Whoever makes a project leads it. The lead adds and removes people, and can close it.
+//   - One person has a card at a time. If two take it at once, one of them is told no.
+//   - Someone other than the person who did the work has to mark it done. The exceptions are merging your own card
+//     after its tests passed and Claude approved exactly that version, and a card that has nothing to put on GitHub. See jobs.js.
+import { nextStep, nowOn, stepOf, whose } from './next.js';
+import { watched } from './pulls.js';
+import { EventEmitter } from 'node:events';
+import { OfficeError, cleanName, cleanText } from './store.js';
+
+export const STATES = ['todo', 'doing', 'checking', 'done'];
+const MAX_PROJECTS = 30, MAX_CARDS = 300;
+const NOT_YOURS = 'There is no project like that on your board.'; // the same words whether it is hidden or missing
+const NO_CARD = 'There is no card like that on your board.';
+
+function cleanRepo(text) {
+  if (!text) return null;
+  let url;
+  try { url = new URL(String(text).trim()); } catch { throw new OfficeError('The repo has to be a web address, like https://github.com/you/project.'); }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new OfficeError('The repo address has to start with https:// and have no password in it.');
+  return url.href.slice(0, 300);
+}
+
+/** Emits 'change' with the ids of the members allowed to know about it. */
+export class Projects extends EventEmitter {
+  constructor(store) { super(); this.setMaxListeners(100); this.store = store; this.onGitHub = () => undefined; this.readingOf = () => null; this.canMerge = () => false; this.workOf = () => null; this.selfOf = () => null; this.mergerOf = (p) => p.lead_id; }
+
+  // ---- looking
+  people(projectId) {
+    return this.store.sql('SELECT m.id, m.name, m.wing FROM project_member p JOIN member m ON m.id = p.member_id WHERE p.project_id = ? AND m.removed IS NULL ORDER BY m.wing').all(projectId);
+  }
+  mine(me) {
+    return this.store.sql('SELECT p.* FROM project p JOIN project_member m ON m.project_id = p.id WHERE m.member_id = ? AND p.closed IS NULL ORDER BY p.made, p.id').all(me.id);
+  }
+  /** Everything one member may see, and nothing else. */
+  view(me) {
+    return this.mine(me).map((p) => {
+      const people = this.people(p.id), named = (id) => this.nameOf(id), cards = this.store.sql('SELECT * FROM card WHERE project_id = ? ORDER BY number').all(p.id);
+      const lead = people.find((m) => m.id === p.lead_id) ?? null, on = (c) => this.onGitHub(p.id, c);
+      const plan = (c) => (c.state === 'doing' ? this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, c.owner_id) : null);
+      return {
+        id: p.id, name: p.name, kind: p.kind, repo: p.repo, watched: watched(p.repo), lead: named(p.lead_id), youLead: p.lead_id === me.id, leadOnly: p.lead_only === 1,
+        people: people.map(({ name, wing }) => ({ name, wing })),
+        cards: cards.map((c) => {
+          const x = plan(c), notes = ['doing', 'checking'].includes(c.state) ? this.store.sql('SELECT text, added FROM progress WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 8').all(c.id, c.owner_id) : [];
+          const about = { cards, owner: named(c.owner_id), plan: x, on, read: this.readingOf(c), note: notes[0] ?? null };
+          return {
+          id: c.id, number: c.number, title: c.title, note: c.note, state: c.state, owner: named(c.owner_id), agent: c.agent,
+          madeBy: named(c.made_by), checkedBy: named(c.checked_by), yours: c.owner_id === me.id, given: c.given !== null, canRemove: p.lead_id === me.id || c.made_by === me.id,
+          next: nextStep(c, { me, people, lead, ...about, canMerge: this.canMerge(me, p, c), self: this.selfOf(p, c), merger: people.find((m) => m.id === this.mergerOf(p, c)) ?? lead }),
+          // For the Floor. The plan was written for its owner's own chat, so only they see it here too.
+          now: nowOn(c, about), step: stepOf(c, x), changed: c.changed, notes: notes.map((n) => ({ text: n.text, at: n.added })), work: this.workOf(p.id, c),
+          ...(c.owner_id === me.id && x?.ok && x.text ? { plan: x.text } : {}),
+          };
+        }),
+      };
+    });
+  }
+  byName(me, name) {
+    const wanted = cleanName(name, 40).toLowerCase(), all = this.mine(me);
+    return all.find((p) => p.name.toLowerCase() === wanted) ?? (wanted ? all.find((p) => p.name.toLowerCase().startsWith(wanted)) : null) ?? null;
+  }
+
+  project(me, id) {
+    const p = Number.isSafeInteger(id) ? this.mine(me).find((x) => x.id === id) : null;
+    if (!p) throw new OfficeError(NOT_YOURS);
+    return p;
+  }
+  led(me, id) {
+    const p = this.project(me, id);
+    if (p.lead_id !== me.id) throw new OfficeError('Only the person leading this project can do that.');
+    return p;
+  }
+  card(me, id) {
+    const c = Number.isSafeInteger(id) ? this.store.sql('SELECT * FROM card WHERE id = ?').get(id) : null;
+    const p = c && this.mine(me).find((x) => x.id === c.project_id);
+    if (!p) throw new OfficeError(NO_CARD);
+    return { c, p };
+  }
+  nameOf(memberId) { return memberId === null ? null : this.store.sql('SELECT name FROM member WHERE id = ?').get(memberId)?.name ?? null; }
+  tell(projectId, also = []) { this.emit('change', new Set([...this.people(projectId).map((m) => m.id), ...also])); }
+
+  // ---- projects
+  makeProject(me, { name, kind, repo, people = [] }) {
+    const title = cleanName(name, 40);
+    if (!title) throw new OfficeError('Give the project a name.');
+    if (!['code', 'research'].includes(kind)) throw new OfficeError('Pick what kind of project it is.');
+    if (this.byName(me, title)?.name.toLowerCase() === title.toLowerCase()) throw new OfficeError(`You already have a project called ${title}.`);
+    if (this.mine(me).length >= MAX_PROJECTS) throw new OfficeError('You have too many open projects. Close one first.');
+    const address = cleanRepo(repo), team = this.named(people);
+    const id = this.store.together(() => {
+      const { lastInsertRowid } = this.store.sql('INSERT INTO project (name, kind, repo, lead_id, made) VALUES (?, ?, ?, ?, ?)').run(title, kind, address, me.id, this.store.now());
+      for (const memberId of new Set([me.id, ...team.map((m) => m.id)])) this.store.sql('INSERT INTO project_member VALUES (?, ?)').run(lastInsertRowid, memberId);
+      return Number(lastInsertRowid);
+    });
+    this.tell(id);
+    this.emit('added', { projectId: id, by: me.name, members: team.filter((m) => m.id !== me.id) });
+    return id;
+  }
+  named(names) {
+    if (!Array.isArray(names) || names.length > 20) throw new OfficeError('Pick people from the list.');
+    return names.map((n) => { const m = this.store.memberByName(n); if (!m) throw new OfficeError('Pick people from the list.'); return m; });
+  }
+
+  changeProject(me, id, { action, person, repo, on }) {
+    if (action === 'lead') return this.takeLead(me, id);
+    const p = this.led(me, id);
+    if (action === 'close') {
+      this.store.sql('UPDATE project SET closed = ? WHERE id = ?').run(this.store.now(), id);
+      return this.tell(id);
+    }
+    if (action === 'repo') { this.store.sql('UPDATE project SET repo = ? WHERE id = ?').run(cleanRepo(repo), id); return this.tell(id); }
+    if (action === 'lead-only') { // for projects like the office itself, whose code runs somewhere that matters
+      if (typeof on !== 'boolean') throw new OfficeError('Say if only the lead adds work, or not.');
+      this.store.sql('UPDATE project SET lead_only = ? WHERE id = ?').run(on ? 1 : 0, id);
+      return this.tell(id);
+    }
+    const [m] = this.named([person]);
+    const isIn = this.people(id).some((x) => x.id === m.id);
+    if (action === 'add') {
+      if (isIn) return undefined;
+      this.store.sql('INSERT INTO project_member VALUES (?, ?)').run(id, m.id);
+      this.tell(id);
+      return void this.emit('added', { projectId: id, by: me.name, members: [m] });
+    }
+    if (action === 'drop') {
+      if (m.id === me.id) throw new OfficeError('You lead this project, so you can close it but not leave it.');
+      if (!isIn) return undefined;
+      this.store.together(() => {
+        this.store.sql('DELETE FROM project_member WHERE project_id = ? AND member_id = ?').run(id, m.id);
+        this.store.sql("UPDATE card SET owner_id = NULL, agent = NULL, state = 'todo', changed = ? WHERE project_id = ? AND owner_id = ? AND state <> 'done'").run(this.store.now(), id, m.id);
+      });
+      return this.tell(id, [m.id]);
+    }
+    throw new OfficeError("That isn't something a project can do.");
+  }
+  /** Only for a project whose lead has left the office. */
+  takeLead(me, id) {
+    this.project(me, id);
+    if (this.store.sql('UPDATE project SET lead_id = ? WHERE id = ? AND lead_id IS NULL').run(me.id, id).changes !== 1) throw new OfficeError('Someone already leads this project.');
+    this.tell(id);
+  }
+
+  // ---- cards
+  makeCard(me, projectId, { title, note }) {
+    const p = this.project(me, projectId), text = cleanText(title, 120);
+    if (!text) throw new OfficeError('Give the card a title.');
+    const { cards, last } = this.store.sql('SELECT count(*) AS cards, coalesce(max(number), 0) AS last FROM card WHERE project_id = ?').get(p.id);
+    if (cards >= MAX_CARDS) throw new OfficeError('This project is full. Remove some finished cards first.');
+    const now = this.store.now();
+    this.store.sql('INSERT INTO card (project_id, number, title, note, made_by, made, changed) VALUES (?, ?, ?, ?, ?, ?, ?)').run(p.id, last + 1, text, cleanText(note, 600), me.id, now, now);
+    this.tell(p.id);
+  }
+
+  /** The card reached its owner's agent. */
+  given(id) {
+    const c = this.store.sql('SELECT project_id FROM card WHERE id = ?').get(id);
+    if (c) { this.store.sql('UPDATE card SET given = ? WHERE id = ?').run(this.store.now(), id); this.tell(c.project_id); }
+  }
+
+  changeCard(me, id, { action, agent }, { merged = false, own = false } = {}) {
+    const { c, p } = this.card(me, id), now = this.store.now(), leads = p.lead_id === me.id;
+    // Each change names the state it starts from, so a page that is out of date can't undo someone else's move.
+    const go = (from, set, values, sorry) => {
+      if (this.store.sql(`UPDATE card SET ${set}, changed = ? WHERE id = ? AND state = ?`).run(...values, now, id, from).changes !== 1) throw new OfficeError(sorry);
+    };
+    const theirs = () => { if (c.owner_id !== me.id && !leads) throw new OfficeError('Only the person who has this card, or the lead, can do that.'); };
+    const checked = (good) => { if (c.owner_id !== null && c.owner_id !== me.id) this.emit('checked', { cardId: id, project: p.name, title: c.title, by: me.name, good, merged, owner: this.store.member(c.owner_id), lead: p.lead_id === null ? null : this.store.member(p.lead_id) }); };
+    const moved = 'This card has moved since you looked. Here is how it is now.';
+    if (action === 'take') {
+      const by = cleanName(agent) || null;
+      if (this.store.sql("UPDATE card SET owner_id = ?, agent = ?, given = NULL, state = 'doing', changed = ? WHERE id = ? AND state = 'todo' AND owner_id IS NULL").run(me.id, by, now, id).changes !== 1) throw new OfficeError('Someone else took this card first.');
+      this.store.sql('DELETE FROM progress WHERE card_id = ?').run(id); // what was said about it before is over
+      this.emit('taken', { member: me, cardId: id });
+    } else if (action === 'put-back') { theirs(); go('doing', "owner_id = NULL, agent = NULL, state = 'todo'", [], moved); this.emit('dropped', id);
+    } else if (action === 'ready') {
+      theirs(); go('doing', "state = 'checking'", [], moved);
+      this.emit('ready', { cardId: id, members: this.people(p.id).filter((m) => m.id !== c.owner_id).map((m) => this.store.member(m.id)) });
+    } else if (action === 'not-yet') { go('checking', "state = 'doing'", [], moved); checked(false);
+    } else if (action === 'done') {
+      if (c.owner_id === me.id && this.people(p.id).length > 1 && !own) throw new OfficeError('Someone else has to check your work before it is done.');
+      go('checking', "state = 'done', checked_by = ?", [me.id], moved); checked(true);
+    } else if (action === 'finish' && own) { // work that leaves nothing on GitHub, such as trying something out
+      if (c.owner_id !== me.id) throw new OfficeError('Only the person who has this card can say that.');
+      go('doing', "state = 'done', checked_by = ?", [me.id], moved);
+    } else if (action === 'reopen') { go('done', "state = 'todo', owner_id = NULL, agent = NULL, checked_by = NULL", [], moved);
+    } else if (action === 'remove') {
+      if (!leads && c.made_by !== me.id) throw new OfficeError('Only the lead, or whoever made this card, can remove it.');
+      this.store.sql('DELETE FROM card WHERE id = ?').run(id); this.store.sql('DELETE FROM progress WHERE card_id = ?').run(id);
+      this.emit('dropped', id);
+    } else throw new OfficeError("That isn't something a card can do.");
+    this.tell(p.id);
+  }
+}
+
+const WORDS = { todo: 'To do', doing: 'Doing', checking: "Waiting for a check", done: 'Done' };
+/** One project as plain text, for Telegram. */
+export function boardText(project) {
+  const lines = [project.name];
+  for (const state of STATES) {
+    const cards = project.cards.filter((c) => c.state === state);
+    if (!cards.length) continue;
+    const shown = state === 'done' ? cards.slice(-5) : cards.slice(0, 15);
+    lines.push('', `${state === 'checking' && project.people?.length === 1 ? 'Waiting for your check' : WORDS[state]} (${cards.length})`, ...shown.map((c) => `${c.number}. ${c.title}${c.owner ? ` - ${c.agent ? whose(c.owner, c.agent) : c.owner}` : ''}${c.next ? `\n   ${c.next.text}` : ''}`));
+    if (shown.length < cards.length) lines.push(`and ${cards.length - shown.length} more`);
+  }
+  if (lines.length === 1) lines.push('', 'No cards yet.');
+  return lines.join('\n').slice(0, 4000);
+}

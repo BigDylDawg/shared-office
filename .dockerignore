@@ -1,0 +1,5 @@
+# Only what the hub needs goes in. In particular, never .env or data/.
+*
+!package.json
+!hub
+!link

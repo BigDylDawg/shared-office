@@ -1,0 +1,537 @@
+// Passing work straight to someone's own agent, so there is nothing to copy.
+//
+//   - A card goes when you take it. Anything else goes only when you press a button yourself.
+//   - It only ever goes to your own agent, on your own computer.
+//   - Your computer has to say it wants jobs. That is switched on there, not here.
+//   - If it doesn't arrive within seconds, the bot sends it to you to copy, and says what is in the way.
+//
+// Kept in memory only. Your computer asks every few seconds, and gets the job in the answer.
+import { createHash, randomBytes } from 'node:crypto';
+import { OFFLINE_AFTER } from './floor.js';
+import { watched } from './pulls.js';
+import { OfficeError, cleanLines } from './store.js';
+import { comesAfter, freedBy } from './next.js';
+import { addedText, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, freeText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+
+export const GIVE_UP_AFTER = 20_000;
+const READ_WITHIN = 200_000; // longer than the office program lets Claude take
+const ANSWERS = new Set(['yes', 'off', 'auto']);
+const WENT_WRONG = { off: 'off', auto: 'auto', closed: 'closed', 'no-agent': 'agent', gone: 'gone' };
+
+/**
+ * "Now: testing the login button" is how a card is going. Anything longer, or with a question in it, is for the owner, so this returns null.
+ * Agents are asked to leave private things out. Folders, addresses and long codes are taken out here as well, in case one forgets.
+ */
+export function nowLine(text) {
+  const said = /^now:\s*([^\n?]{1,300})$/i.exec(String(text).trim())?.[1];
+  if (said === undefined) return null;
+  const clean = said.replace(/\S*\\\S*/g, 'a folder').replace(/(^|[\s("'])~?\/[\w.-]+\/\S*/g, '$1a folder').replace(/\S+@\S+\.\w+/g, 'an address').replace(/[\w-]{25,}/g, 'a code').replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
+  return clean.length <= 120 ? clean : `${clean.slice(0, 120).replace(/\s+\S*$/, '')}…`;
+}
+const markOf = (text) => `ok-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
+
+export class Jobs {
+  constructor({ store, floor, projects, tell, url, workFor = async () => null, pulls = null, log = () => {}, giveUpAfter = GIVE_UP_AFTER }) {
+    Object.assign(this, { store, floor, projects, tell: (member, ...what) => { if (what.length) tell(member, ...what); }, url, workFor, pulls, log, giveUpAfter });
+    this.plans = new Map();
+    this.tried = new Map(); // card id and version -> how often its lead's Claude was asked to read it
+    this.helped = new Map(); // what an agent is told once -> how often that was tried
+    this.merging = new Set(); // cards being merged right now
+    this.reads = new Map(); // computer id -> whether Claude Code is there to read a friend's changes. Programs from before 0.4.0 don't say.
+    this.wants = new Map(); // computer id -> 'yes', 'off', 'auto' (its app acts without asking), or 'old' (its program can't take jobs)
+    this.newer = new Map(); // computer id -> when a program that knows about jobs last spoke
+    this.doubled = new Set(); // computers already noted as running two
+    this.waiting = new Map(); // computer id -> jobs, oldest first
+  }
+
+  /**
+   * What a computer said about jobs in its latest report. Programs from before 0.2.0 say nothing.
+   * Someone can start a new one and leave an old one running. Then the new one counts, and this returns false for the old one's reports.
+   */
+  heard(computer, answer, reads, plans) {
+    const now = ANSWERS.has(answer) ? answer : 'old', at = this.store.now();
+    if (now !== 'old') this.newer.set(computer.id, at);
+    else if (at - (this.newer.get(computer.id) ?? -Infinity) < OFFLINE_AFTER) {
+      if (!this.doubled.has(computer.id)) { this.doubled.add(computer.id); this.log(`${this.projects.nameOf(computer.member_id)}'s computer is running two office programs. The old one is ignored.`); }
+      return false;
+    }
+    if (this.wants.get(computer.id) !== now) this.log(`${this.projects.nameOf(computer.member_id)}'s computer takes jobs: ${now}`);
+    this.wants.set(computer.id, now);
+    this.reads.set(computer.id, typeof reads === 'boolean' ? reads : undefined);
+    this.plans.set(computer.id, plans === true); // programs from 0.5.0 bring the agent's plan to the chat
+    return true;
+  }
+
+  // ---- who it can go to
+  live(me) { const computer = this.store.computerOf(me.id); return { computer, now: computer && this.floor.live.get(computer.id) }; }
+  /** Temps come and go with one job, so nothing is sent to them. */
+  agents(me) { return (this.live(me).now?.agents ?? []).filter((a) => !a.temp); }
+  /** The one to use when nobody was picked: the boss of this person's office, if they share it. */
+  bossOf(me) { const all = this.agents(me); return (all.find((a) => a.boss) ?? all[0])?.name ?? null; }
+  /** What stops a job going to this agent, or null. */
+  blocked(me, agent) {
+    const { computer, now } = this.live(me);
+    if (!computer) return 'none';
+    if (!now) return 'offline';
+    const wants = this.wants.get(computer.id) ?? 'old';
+    if (wants !== 'yes') return wants;
+    if (now.app !== 'open') return 'closed';
+    return this.agents(me).some((a) => a.name === agent) ? null : 'agent';
+  }
+
+  // ---- the three kinds of job. `pressed` means they used a button, so they hear at once what is in the way.
+  card(me, id, { pressed = false } = {}) {
+    const { c, p } = this.projects.card(me, id);
+    if (c.state !== 'doing' || c.owner_id !== me.id) throw new OfficeError("You don't have this card at the moment.");
+    const agent = pressed && !this.agents(me).some((a) => a.name === c.agent) ? this.bossOf(me) : c.agent;
+    const about = { project: p.name, repo: p.repo, title: c.title, note: c.note }, ready = watched(p.repo) ? [] : [["It's done", `finish:card:${id}`], ['Ask a friend to check', `ready:card:${id}`]]; // on GitHub, the office sees for itself when it's finished
+    const plans = this.plans.get(this.live(me).computer?.id) === true; // their program can bring the plan here
+    return this.send(me, {
+      key: `card:${id}`, agent, pressed, job: { ...about, reply: plans, writtenBy: this.projects.nameOf(c.made_by) },
+      copy: (why) => [takenText({ ...about, agent, why, url: this.url, watched: watched(p.repo) }), [this.button(me, 'card', id, agent), ...ready]],
+      given: (_, j) => {
+        this.projects.given(id);
+        if (plans) this.store.sql('INSERT INTO plan (job, card_id, member_id, agent, added) VALUES (?, ?, ?, ?, ?)').run(j.id, id, me.id, agent, this.store.now());
+        return [givenText({ ...about, agent, plans, watched: watched(p.repo) }), ready.length ? ready : undefined];
+      },
+    });
+  }
+  /**
+   * Someone else's card. They hear what it is at once, from its pull request. Nobody's AI reads it until they press the button.
+   * Then Claude Code on their own computer reads the changes with no tools, and the answer comes back to the chat.
+   */
+  async check(me, id, { pressed = false, work } = {}) {
+    const now = () => {
+      const { c, p } = this.projects.card(me, id);
+      if (c.state !== 'checking' || c.owner_id === me.id) throw new OfficeError("This card isn't waiting for you to check it.");
+      return { c, p };
+    };
+    now();
+    if (work === undefined) work = await this.workFor(id).catch(() => null);
+    const { c, p } = now(), owner = this.projects.nameOf(c.owner_id) ?? 'someone', about = { project: p.name, repo: p.repo, title: c.title, owner, work };
+    const read = ['Have Claude read it', `send:check:${id}`], finished = work && !work.draft, merge = this.mergeButton(me, p, c, work, 'Looks good, merge it'), answers = [...(work?.tests === 'failed' ? [] : [merge ?? ['Looks good', `done:${work?.sha ?? 'card'}:${id}`]]), ['Not yet', `not-yet:card:${id}`]];
+    if (!pressed) return void this.tell(me, checkText(about), finished ? [read, ...answers] : watched(p.repo) ? answers.slice(-1) : answers);
+    if (!work) throw new OfficeError("I can't find the pull request for this card on GitHub.");
+    return this.send(me, {
+      key: `check:${id}`, agent: 'Claude', pressed, why: this.cantRead(me), job: { kind: 'read', project: p.name, title: c.title, note: c.note, owner, diff: work.diff },
+      copy: (why) => [checkText.unread({ ...about, why }), [read, ...answers]], given: (text) => [checkText.read({ ...about, text }), answers],
+    });
+  }
+  /** The button names the version it was made for, so a later one can't slip in under it. */
+  mergeButton(me, p, c, work, label = 'Merge it') { return work?.sha && !work.draft && !work.merged && work.tests !== 'failed' && this.pulls?.canMerge(me, p, c) ? [label, `merge:${work.sha}:${c.id}`] : null; }
+  /** Someone says a friend's card looks good. `shown` is the version they were shown, so nobody approves work that changed in between. Returns what is in the way, or null. */
+  async looksGood(me, id, shown = null) {
+    const { p } = this.projects.card(me, id), work = watched(p.repo) ? await this.workFor(id).catch(() => null) : null, wait = await this.unfinished(me, id, work);
+    if (wait) return wait;
+    if (shown && work?.sha && work.sha !== shown) { await this.check(me, id, { work }); return "That work changed after I showed it to you, so I didn't mark it good. I've sent you how it is now."; }
+    this.projects.changeCard(me, id, { action: 'done' }); // says no if it's their own card, or if it moved
+    if (shown && work?.sha) this.approve(id, work.sha);
+    return null;
+  }
+  approve(id, sha) { this.store.sql("INSERT INTO reading (card_id, sha, verdict, added) VALUES (?, ?, 'good', ?) ON CONFLICT (card_id, sha) DO UPDATE SET verdict = 'good'").run(id, sha, this.store.now()); }
+  /** One tap: the card is good, and its work goes into the project. Returns what to say, and whether that button is finished with. */
+  async merge(me, id, shown) {
+    const look = () => {
+      const { c, p } = this.projects.card(me, id);
+      if (!this.pulls?.canMerge(me, p, c)) throw new OfficeError("I can't merge that one for you. Open it on GitHub instead.");
+      if (!['checking', 'done'].includes(c.state)) throw new OfficeError('This card has moved since you looked. Have a look at the Board.');
+      // Their own work needs an OK for exactly this version, from Claude or a friend. The lead can overrule Claude's doubts, but not skip it.
+      const mine = c.owner_id === me.id, own = c.state === 'checking' && mine, verdict = mine ? this.store.sql('SELECT verdict FROM reading WHERE card_id = ? AND sha = ?').get(id, shown)?.verdict : null;
+      if (mine && verdict !== 'good' && !(p.lead_id === me.id && (verdict === 'unsure' || !own))) throw new OfficeError("Nobody has approved this version yet, so I can't merge it.");
+      return { c, p, own };
+    };
+    look();
+    if (this.merging.has(id)) throw new OfficeError("I'm already merging that one.");
+    this.merging.add(id);
+    try {
+      const work = await this.workFor(id).catch(() => null), { c, p, own } = look(), owner = this.projects.nameOf(c.owner_id) ?? 'Someone';
+      const good = () => { try { if (c.state === 'checking') this.projects.changeCard(me, id, { action: 'done' }, { merged: true, own }); } catch (error) { if (!(error instanceof OfficeError)) throw error; } }; // it moved while GitHub answered
+      if (!work) return { text: "I can't find that work on GitHub right now, so I didn't merge anything. Try again in a minute." };
+      if (work.merged) { this.pulls.merged(p.id, c.number); good(); return { over: true, text: `"${c.title}" was already merged.` }; }
+      const same = !work.draft && work.sha === shown, wait = same ? testsWait(work) : null;
+      if (wait) return { text: `${wait} So I didn't merge "${c.title}".\n${work.url}/checks` };
+      if (same && own && work.tests !== 'passed') return { text: `This project's tests didn't run on "${c.title}", so a friend has to check it.\n${work.url}` };
+      const said = same ? await this.pulls.merge(work) : 'changed';
+      if (said === 'merged') {
+        this.log(`${me.name} merged ${work.url}`);
+        this.pulls.merged(p.id, c.number); this.projects.tell(p.id);
+        good();
+        return { over: true, text: `Merged. "${c.title}" is now part of ${p.name}.` };
+      }
+      if (said === 'changed' && own) return { over: true, text: `Your work changed after Claude read it, so I didn't merge it. Claude reads the new version first. Then you get a new button.` };
+      if (said === 'changed' && c.owner_id === me.id) {
+        this.store.sql("UPDATE card SET state = 'checking', checked_by = NULL WHERE id = ? AND state = 'done'").run(id); this.projects.tell(p.id); // what is there now is new work
+        return { over: true, text: `"${c.title}" changed after it was checked, so I didn't merge it. The new version gets checked first. Then you get a new button.` };
+      }
+      if (said === 'clash' && c.owner_id === me.id) return { over: true, text: this.clashed(me, c, p, work) };
+      if (said === 'changed') {
+        if (c.state === 'checking') await this.check(me, id, { work: work.sha === shown && !work.draft ? undefined : work });
+        return { over: true, text: `${owner}'s work changed after I showed it to you, so I didn't merge it. ${c.state === 'checking' ? "I've sent you how it is now." : `Have a look first:\n${work.url}`}` };
+      }
+      const lead = this.store.member(p.lead_id), trouble = { expired: "GitHub doesn't accept my key any more, so nothing was merged. It has probably run out. Make a new one and run ./manage github on the server.", refused: `My key isn't allowed to merge into ${p.name}, so nothing was merged. On GitHub it needs that project, with Contents set to Read and write.` }[said];
+      if (trouble && lead.id !== me.id) { this.tell(lead, `${me.name} wanted to add "${c.title}" to ${p.name}. ${trouble}`); return { text: `I couldn't merge "${c.title}", because something is wrong with the office's access to GitHub. I've told ${lead.name}. Your button keeps working, so try again later.` }; }
+      if (trouble) return { text: trouble };
+      return { text: { clash: `GitHub can't merge "${c.title}" as it is. Most likely it clashes with something that was added since. ${c.state === 'checking' ? `Tap Not yet, and tell ${owner} to update it to the latest version.` : `Tell ${owner} to update it to the latest version.`}\n${work.url}`,
+        again: `GitHub is still catching up with the last thing that was merged. Tap the button again in a minute.`,
+        silent: `GitHub didn't give me a clear answer. See if it was merged before you try again:\n${work.url}` }[said] };
+    } finally { this.merging.delete(id); }
+  }
+  /** Their own work doesn't fit any more. Their agent updates it, and the new version is read and offered again. */
+  clashed(me, c, p, work) {
+    this.store.sql("INSERT INTO reading (card_id, sha, verdict, added) VALUES (?, ?, 'clash', ?) ON CONFLICT (card_id, sha) DO UPDATE SET verdict = 'clash'").run(c.id, work.sha, this.store.now());
+    this.store.sql("UPDATE card SET state = 'checking', checked_by = NULL WHERE id = ? AND state = 'done'").run(c.id); this.projects.tell(p.id); // the updated version is new work, so it gets checked too
+   
+    const start = `"${c.title}" clashes with something that was added since, so GitHub can't merge it yet.`, x = this.store.sql('SELECT job, agent FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, me.id), mine = `Tell your agent to bring it up to date with the newest version.\n${work.url}`;
+    if (!x || this.blocked(me, x.agent)) return `${start} ${mine}`;
+    this.send(me, { key: `clash:${c.id}`, agent: x.agent, pressed: true, job: { kind: 'answer', about: x.job, title: c.title, ok: false, first: false, text: clashHelp(work.base) }, copy: () => [`I couldn't reach ${x.agent} about "${c.title}". ${mine}`], given: () => [] });
+    return `${start} I'm asking ${x.agent} to update it. You get a new button when that's done.`;
+  }
+
+  // ---- your own cards
+  /** Who adds a finished card's work to the project: whoever has the card, if its version was approved and the office can do it for them. Otherwise the lead. */
+  mergerOf(p, c, sha) { const o = this.ownerOf(c); return o && this.verdict(c, sha) === 'good' && this.pulls?.canMerge(o, p, c) ? o.id : p.lead_id; }
+  /** The person who has a card, if the bot can ask them something. */
+  ownerOf(c) { const o = c.owner_id === null ? null : this.store.member(c.owner_id); return o?.telegram_id && o.removed === null ? o : null; }
+  askedKey(c) { return `asked:${c.id}:${this.pulls?.version(c.project_id, c.number) ?? ''}`; }
+  /** While someone decides about their own finished work: 'reading' until Claude has read it, then 'theirs'. Null when the others were asked, or have to be. */
+  selfOf(p, c) {
+    const o = c.state === 'checking' ? this.ownerOf(c) : null;
+    if (!o || !this.pulls?.version(c.project_id, c.number) || !this.pulls.canMerge(o, p, c) || this.store.setting(this.askedKey(c))) return null;
+    const verdict = this.verdict(c);
+    if (verdict === 'good' || verdict === 'unsure' && p.lead_id === o.id) return 'theirs';
+    return verdict === null && !this.cantRead(o) && (this.tried.get(`${c.id}:${this.pulls.version(c.project_id, c.number)}`) ?? 0) < 3 ? 'reading' : null;
+  }
+  /** Asks everyone else in the project to check a card, once for each version of the work. */
+  async askOthers(id, { again = false } = {}) {
+    const row = () => this.store.sql("SELECT c.*, p.lead_id, p.repo FROM card c JOIN project p ON p.id = c.project_id WHERE c.id = ? AND c.state = 'checking'").get(id);
+    const c = row(), key = c && this.askedKey(c);
+    if (!c || !again && this.store.setting(key)) return 0;
+    const others = this.projects.people(c.project_id).filter((m) => m.id !== c.owner_id).map((m) => this.store.member(m.id));
+    const round = `asked:${id}`, asked = this.store.setting(round) === String(c.changed); // they were asked since it came up for a check. If the work changes, their button shows them the new version
+    if (watched(c.repo)) { this.store.setSetting(key, String(this.store.now())); this.store.setSetting(round, String(c.changed)); }
+    if (asked && !again) return 0;
+    this.projects.tell(c.project_id);
+    const work = others.length ? await this.workFor(id).catch(() => null) : null;
+    for (const m of others) await this.check(m, id, { work }).catch(() => {}); // it moved again while GitHub answered
+    return others.length;
+  }
+  /**
+   * Whoever has a card decides about it, and doesn't have to wait for a friend. When the tests passed on GitHub, Claude Code on their own
+   * computer reads the changes, with no tools. If it approves, they get a button that merges exactly that version. If it doesn't, or it
+   * can't read it, the others are asked. The project's lead can also merge it anyway.
+   * Runs after each look at GitHub, one card at a time.
+   */
+  async ownCards() {
+    for (const c of this.store.sql("SELECT c.*, p.lead_id FROM card c JOIN project p ON p.id = c.project_id WHERE p.closed IS NULL AND c.state = 'checking'").all()) {
+      const on = this.pulls?.on(c.project_id, c); // someone has to be asked, and it can't be whoever has the card
+      if (on === 'open' && this.verdict(c) !== 'clash' && !this.selfOf(this.store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id), c) && await this.askOthers(c.id) && this.tried.has(`${c.id}:${this.pulls.version(c.project_id, c.number)}`)) this.tell(this.ownerOf(c), `Claude couldn't read "${c.title}" this time, so I asked the others to check it.`);
+    }
+    for (const me of this.store.members()) {
+      const reading = () => (this.waiting.get(this.live(me).computer?.id) ?? []).some((j) => j.job.kind === 'read');
+      for (const c of this.store.sql("SELECT c.* FROM card c JOIN project p ON p.id = c.project_id WHERE p.closed IS NULL AND c.owner_id = ? AND c.state = 'checking' ORDER BY c.changed, c.number").all(me.id)) {
+        const sha = this.pulls?.version(c.project_id, c.number), key = `${c.id}:${sha}`, tries = this.tried.get(key) ?? 0;
+        const p = this.projects.card(me, c.id).p;
+        if (!sha || tries >= 3 || this.verdict(c) || !this.pulls.canMerge(me, p, c)) continue;
+        if (this.cantRead(me) || reading()) break;
+        this.tried.set(key, tries + 1);
+        const work = await this.workFor(c.id).catch(() => null), button = this.mergeButton(me, p, c, work);
+        if (button && work.sha === sha && work.tests === 'none') { if (await this.askOthers(c.id)) this.tell(me, `No tests ran on "${c.title}", so I asked the others to check it.`); continue; } // nothing to go by, so a friend looks
+        if (!button || work.sha !== sha || work.tests !== 'passed' || this.cantRead(me) || reading()) continue;
+        this.send(me, {
+          key: `own:${c.id}`, agent: 'Claude', pressed: true, why: null, job: { kind: 'read', project: p.name, title: c.title, note: c.note, owner: me.name, diff: work.diff }, copy: () => [],
+          given: (text) => {
+            const rules = p.lead_id !== me.id && work.files.some((f) => f.startsWith('.github/')); // it changes what tests its own work, so someone else looks
+            const verdict = !work.cut && !rules && /^\W*I['’]d approve it\b/i.test(text) ? 'good' : 'unsure', now = this.store.sql('SELECT state, owner_id FROM card WHERE id = ?').get(c.id);
+            this.store.sql('INSERT INTO reading (card_id, sha, verdict, added) VALUES (?, ?, ?, ?) ON CONFLICT (card_id, sha) DO NOTHING').run(c.id, sha, verdict, this.store.now()); this.projects.tell(p.id);
+            this.ownCards().catch((error) => this.log(`Reading someone's own cards failed: ${error.message}`)); // the next one
+            if (now?.state !== 'checking' || now.owner_id !== me.id) return [];
+            const leads = p.lead_id === me.id, ask = verdict === 'good' || leads, others = this.projects.people(p.id).length > 1;
+            if (!ask) this.askOthers(c.id).catch((error) => this.log(`Asking for a check failed: ${error.message}`));
+            return [ownReadText({ title: c.title, project: p.name, work, text, verdict, leads, rules }), [...(verdict === 'good' ? [button] : leads ? [['Merge it anyway', button[1]]] : []), ...(ask && others ? [['Ask a friend to check', `ask:card:${c.id}`]] : []), ['Not yet', `not-yet:card:${c.id}`]]];
+          },
+        });
+        break;
+      }
+    }
+  }
+  /** What Claude made of the version that is on GitHub now, or null. */
+  verdict(c, sha = this.pulls?.version(c.project_id, c.number)) { return sha ? this.store.sql('SELECT verdict FROM reading WHERE card_id = ? AND sha = ?').get(c.id, sha)?.verdict ?? null : null; }
+
+  /** Tells an agent when the cards its own approved card had to wait for are finished, so it doesn't sit there until it looks by itself. */
+  freed() {
+    for (const x of this.store.sql("SELECT p.id AS plan, p.job, p.agent, p.added, p.member_id, c.* FROM plan p JOIN card c ON c.id = p.card_id JOIN project r ON r.id = c.project_id WHERE r.closed IS NULL AND c.state = 'doing' AND c.owner_id = p.member_id AND p.ok = 1 AND p.answered = 1 AND p.id = (SELECT max(id) FROM plan WHERE card_id = c.id)").all()) {
+      const on = (c) => this.pulls?.on(x.project_id, c), first = freedBy(x, this.store.sql('SELECT * FROM card WHERE project_id = ?').all(x.project_id), on), last = first && Math.max(...first.map((c) => c.changed)), key = `freed:${x.plan}`, me = this.store.member(x.member_id);
+      if (!first || last <= x.added || ['open', 'draft'].includes(on(x)) || this.store.setting(key) === String(last) || !me || this.blocked(me, x.agent)) continue; // not finished, never had to wait, already started, already told, or not there now
+      const note = this.store.sql('SELECT text, added FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(x.id);
+      if (note && note.added > last && !/^waiting\b/i.test(note.text)) continue; // it noticed by itself
+      this.send(me, {
+        key, agent: x.agent, pressed: true, job: { kind: 'answer', about: x.job, title: x.title, ok: false, first: false, text: freedHelp(first.filter((c) => c.changed > x.added)) }, copy: () => [],
+        given: () => { this.store.setSetting(key, String(last)); this.log(`Told ${x.agent} that nothing is in the way of card ${x.number} any more.`); return []; },
+      });
+    }
+  }
+
+  /** A card nobody has yet can start, because the cards it waited for are finished. Whoever wrote it can hand it to their agent with one tap. */
+  freeCards() {
+    for (const c of this.store.sql("SELECT c.*, p.name AS project, p.lead_id FROM card c JOIN project p ON p.id = c.project_id WHERE p.closed IS NULL AND c.state = 'todo'").all()) {
+      if (!comesAfter(c.note).length) continue;
+      const first = freedBy(c, this.store.sql('SELECT * FROM card WHERE project_id = ?').all(c.project_id), (x) => this.pulls?.on(c.project_id, x)), last = first && Math.max(...first.map((x) => x.changed)), key = `free:${c.id}`;
+      if (!first || last <= c.changed || this.store.setting(key) === String(last)) continue;
+      this.store.setSetting(key, String(last));
+      const isIn = (id) => this.projects.people(c.project_id).some((m) => m.id === id), to = this.store.member(isIn(c.made_by) ? c.made_by : c.lead_id);
+      if (to?.telegram_id) this.tell(to, freeText({ ...c, first }), [this.takeButton(to, c)]);
+    }
+  }
+  takeButton(me, c) { const agent = this.bossOf(me); return [agent ? `Give it to ${agent}` : 'Take it', `take:card:${c.id}`]; }
+  /** An agent says its card is done, but nothing came to GitHub. For some cards that's right, and only their owner can tell. */
+  saidDone() {
+    const now = this.store.now();
+    for (const x of this.store.sql("SELECT p.id AS plan, p.agent, p.member_id, r.name AS project, r.repo, c.* FROM plan p JOIN card c ON c.id = p.card_id JOIN project r ON r.id = c.project_id WHERE r.closed IS NULL AND c.state = 'doing' AND c.owner_id = p.member_id AND p.ok = 1 AND p.answered = 1 AND p.id = (SELECT max(id) FROM plan WHERE card_id = c.id)").all()) {
+      const note = this.store.sql('SELECT id, text, added FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(x.id), key = `said-done:${x.plan}`, me = this.ownerOf(x);
+      if (!me || !note || !/^(all )?(done|finished|complete)\b/i.test(note.text) || now - note.added < 5 * 60_000 || !watched(x.repo) || this.pulls?.on(x.project_id, x) !== 'none' || this.store.setting(key) === String(note.id)) continue;
+      this.store.setSetting(key, String(note.id));
+      this.tell(me, saidDoneText({ ...x, text: note.text }), this.doneButtons(x));
+    }
+  }
+  doneButtons(x) { return [["It's done", `finish:card:${x.id}`], ['Not yet', `plan:change:${x.plan}`]]; }
+  async finish(me, id) {
+    const { c } = this.projects.card(me, id), work = await this.workFor(id).catch(() => null);
+    if (work && !work.merged) throw new OfficeError(`There is work for "${c.title}" on GitHub, so it goes the usual way. I ask you when it's ready.`);
+    this.projects.changeCard(me, id, { action: 'finish' }, { own: true });
+  }
+
+  // ---- everything that waits for one person
+  /** The cards of their projects that need something from them, by what they need. */
+  mine(me) {
+    const cards = this.store.sql('SELECT c.*, p.name AS project FROM card c JOIN project p ON p.id = c.project_id JOIN project_member m ON m.project_id = p.id WHERE p.closed IS NULL AND m.member_id = ? ORDER BY c.changed').all(me.id), project = (c) => this.store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id);
+    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
+    for (const c of cards) {
+      const p = project(c), on = this.pulls?.on(c.project_id, c), yours = c.owner_id === me.id;
+      if (c.state === 'doing' && yours) {
+        const x = this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(c.id, me.id);
+        if (x?.text && !x.answered) need.plans.push({ ...x, title: c.title, changed: x.added });
+        else if (!x && c.given === null && c.agent) need.give.push(c);
+        else if (x && this.store.setting(`said-done:${x.id}`) && on === 'none') need.done.push({ ...c, plan: x.id, agent: x.agent });
+      } else if (c.state === 'checking') {
+        const self = this.selfOf(p, c);
+        if (['none', 'draft'].includes(on)) { if (yours || p.lead_id === me.id) need.empty.push({ ...c, lead: p.lead_id === me.id }); }
+        else if (this.verdict(c) === 'clash') continue;
+        else if (yours ? self === 'theirs' : false) need.merge.push(c);
+        else if (!yours && !self) need.check.push({ ...c, owner: this.projects.nameOf(c.owner_id) });
+      } else if (c.state === 'done' && on === 'open' && this.mergerOf(p, c) === me.id) need.merge.push(c);
+      else if (c.state === 'todo' && (c.made_by === me.id || p.lead_id === me.id) && (!comesAfter(c.note).length || freedBy(c, cards.filter((x) => x.project_id === c.project_id), (x) => this.pulls?.on(c.project_id, x)))) need.take.push(c);
+    }
+    return need;
+  }
+  /** The same as messages, each with its buttons. */
+  async asks(me) {
+    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x))];
+    for (const c of need.merge.slice(0, 5)) {
+      const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
+      if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
+    }
+    if (need.check.length) out.push([remindText(need.check), need.check.slice(0, 5).map((c) => [c.title, `look:card:${c.id}`])]);
+    for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done, and there's nothing on GitHub for it.`, this.doneButtons(c)]);
+    for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
+    for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
+    if (need.take.length) out.push([`Nobody has ${need.take.length === 1 ? 'this card' : 'these cards'} yet, and ${need.take.length === 1 ? 'it' : 'they'} can start now:\n\n${need.take.slice(0, 5).map((c) => `- ${c.title} (${c.project})`).join('\n')}${need.take.length > 5 ? `\nand ${need.take.length - 5} more, on the Board` : ''}\n\nTap one to give it to ${this.bossOf(me) ?? 'yourself'}.`, need.take.slice(0, 5).map((c) => [c.title, `take:card:${c.id}`])]);
+    return out;
+  }
+
+  // ---- reminders
+  /** At most one a day each, in the daytime in the US, about things that have waited more than four hours and less than a week. */
+  remind() {
+    const now = this.store.now(), hours = 3600_000, old = (c) => c.changed >= now - 7 * 24 * hours && c.changed <= now - 4 * hours;
+    if (new Date(now).getUTCHours() < 15) return;
+    for (const me of this.store.members()) {
+      const key = `reminded:${me.id}`;
+      if (!me.telegram_id || now - Number(this.store.setting(key) ?? 0) < 20 * hours) continue;
+      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
+      if (!check.length && !own) continue;
+      this.store.setSetting(key, String(now));
+      if (own) this.tell(me, waitingText(own + check.length), [['Show me', 'waiting:all:0']]);
+      else this.tell(me, remindText(check), check.slice(0, 5).map((c) => [c.title, `look:card:${c.id}`]));
+    }
+  }
+
+  // ---- the plan, and the answer to it
+  /** A plan that still counts: the newest one for a card this person still has in Doing. */
+  plan(me, id) {
+    const x = this.store.sql('SELECT * FROM plan WHERE id = ? AND member_id = ?').get(id, me.id), c = x && this.store.sql("SELECT * FROM card WHERE id = ? AND owner_id = ? AND state = 'doing'").get(x.card_id, me.id);
+    return c && this.store.sql('SELECT id FROM plan WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(c.id).id === x.id ? { ...x, title: c.title, project: c.project_id } : null;
+  }
+  /** An agent wrote something for its owner about a card. Only the owner sees it. */
+  word(computer, job, text) {
+    const row = this.store.sql('SELECT id FROM plan WHERE job = ? AND member_id = ?').get(String(job), computer.member_id), me = this.store.member(computer.member_id), x = row && me && this.plan(me, row.id), said = cleanLines(text, 3000);
+    if (!x || !said || said === x.text) return;
+    const now = nowLine(said);
+    if (now !== null) { // how it's going, for the Floor. It isn't a question, so nobody gets a message
+      if (!now || now === this.store.sql('SELECT text FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 1').get(x.card_id)?.text) return;
+      this.store.sql('INSERT INTO progress (card_id, member_id, text, added) VALUES (?, ?, ?, ?)').run(x.card_id, me.id, now, this.store.now());
+      this.store.sql('DELETE FROM progress WHERE card_id = ? AND id NOT IN (SELECT id FROM progress WHERE card_id = ? ORDER BY id DESC LIMIT 20)').run(x.card_id, x.card_id);
+      return this.projects.tell(x.project);
+    }
+    this.store.sql('UPDATE plan SET text = ?, answered = 0 WHERE id = ?').run(said, x.id);
+    this.projects.tell(x.project);
+    this.tell(me, ...this.planAsk({ ...x, text: said }));
+  }
+  planAsk(x) { return [planText({ ...x, first: !x.ok }), [[x.ok ? 'Yes, go on' : 'OK, start', `plan:${markOf(x.text)}:${x.id}`], [x.ok ? 'Answer' : 'Change something', `plan:change:${x.id}`]]]; }
+  /** Passes on an OK, or something they wrote. Returns { going } or { why }, like the others. */
+  reply(me, id, { ok = null, text = '' }) { // `ok` is the mark on the button, so it only counts for the text they were shown
+    const x = this.plan(me, id);
+    if (!x || !x.text) throw new OfficeError('That card has moved on, so there is nothing to answer.');
+    if (ok && ok !== markOf(x.text)) throw new OfficeError('There is a newer message about this card. Answer that one.');
+    const { computer } = this.live(me), first = !x.ok, why = !computer ? 'none' : this.blocked(me, x.agent);
+    return this.send(me, {
+      key: `plan:${id}`, agent: x.agent, pressed: true, why, job: { kind: 'answer', about: x.job, title: x.title, ok: Boolean(ok), first, text },
+      copy: (reason) => [notPassedText({ ...x, ok, text, why: reason, url: this.url }), ok ? [['Try again', `plan:${ok}:${id}`]] : [['Try again', `plan:change:${id}`]]],
+      given: () => { this.store.sql('UPDATE plan SET answered = 1, ok = max(ok, ?) WHERE id = ?').run(ok ? 1 : 0, id); this.projects.tell(x.project); return [passedText({ ...x, ok, first })]; },
+    });
+  }
+  /** Their next message is the answer. It stays that way for half an hour. */
+  // ---- the app's own questions, for whoever turned that on
+  /** Everything one computer's office manager still waits for. New ones come to the chat, and ones that aren't there any more are over. */
+  questions(computer, list) {
+    const me = this.store.member(computer.member_id);
+    if (!me || !Array.isArray(list) || list.length > 20) return;
+    const open = new Set();
+    for (const q of list) {
+      const ask = String(q?.id), agent = cleanLines(q?.agent, 24).replace(/\n/g, ' '), title = cleanLines(q?.title, 120).replace(/\n/g, ' '), text = cleanLines(q?.text, 1500);
+      if (!/^[a-f0-9]{16}$/.test(ask) || !agent || !text) continue;
+      open.add(ask);
+      if (this.store.sql('SELECT 1 FROM question WHERE member_id = ? AND ask = ?').get(me.id, ask)) continue;
+      const options = q.several === true ? [] : (Array.isArray(q.options) ? q.options : []).slice(0, 8).map((o, i) => ({ label: cleanLines(o?.label, 100).replace(/\n/g, ' '), detail: cleanLines(o?.detail, 200).replace(/\n/g, ' '), ...(q.advised === i ? { advised: true } : {}) }));
+      const more = q.several === true && Array.isArray(q.options) ? `\n\nYou can pick more than one:\n${q.options.slice(0, 8).map((o) => `- ${cleanLines(o?.label, 100)}`).join('\n')}` : '';
+      const { lastInsertRowid: id } = this.store.sql('INSERT INTO question (ask, member_id, agent, title, text, options, added) VALUES (?, ?, ?, ?, ?, ?, ?)').run(ask, me.id, agent, title, text + more, JSON.stringify(options), this.store.now());
+      this.tell(me, ...this.questionAsk(this.question(me, Number(id))));
+    }
+    for (const x of this.store.sql("SELECT id, ask FROM question WHERE member_id = ? AND state = 'open'").all(me.id)) if (!open.has(x.ask)) this.closeQuestion(x.id, 'gone');
+  }
+  question(me, id) { const x = this.store.sql("SELECT * FROM question WHERE id = ? AND member_id = ? AND state = 'open'").get(id, me.id); return x ? { ...x, options: JSON.parse(x.options) } : null; }
+  questionAsk(x) { return [questionText(x), [...x.options.map((o, i) => [`${o.label.length > 55 ? `${o.label.slice(0, 54)}…` : o.label}${o.advised ? ' (advised)' : ''}`, `reply:${i}:${x.id}`]), ['Answer in your own words', `reply:own:${x.id}`]]]; }
+  /** What it was about isn't kept once it's over. */
+  closeQuestion(id, state) { this.store.sql("UPDATE question SET state = ?, text = '', options = '[]', writing = NULL WHERE id = ?").run(state, id); }
+  answerQuestion(me, id, { choice = null, text = '' }) {
+    const x = this.question(me, id), picked = choice === null ? null : x?.options[choice], said = picked?.label ?? text;
+    if (!x || !said) throw new OfficeError('That question is already answered, or it was taken back.');
+    return this.send(me, {
+      key: `question:${id}`, agent: x.agent, pressed: true, job: { kind: 'ask', about: x.ask, title: x.title, ...(picked ? { choice } : {}), text: said },
+      copy: (why) => { if (why === 'gone') this.closeQuestion(id, 'gone'); return [notAskedText({ ...x, said, why, url: this.url }), why === 'gone' ? undefined : [['Try again', `reply:${choice ?? 'own'}:${id}`]]]; },
+      given: () => { this.closeQuestion(id, 'answered'); return [`${x.agent} has your answer: ${said}`]; },
+    });
+  }
+
+  startWriting(me, id, about = 'plan') {
+    if (about === 'question') {
+      const q = this.question(me, id);
+      if (!q) throw new OfficeError('That question is already answered, or it was taken back.');
+      this.takeWriting(me); this.store.sql('UPDATE question SET writing = ? WHERE id = ?').run(this.store.now(), id);
+      return q;
+    }
+    this.store.sql('UPDATE question SET writing = NULL WHERE member_id = ?').run(me.id);
+    const x = this.plan(me, id);
+    if (!x || !x.text) throw new OfficeError('That card has moved on, so there is nothing to answer.');
+    this.store.sql('UPDATE plan SET writing = NULL WHERE member_id = ?').run(me.id); this.store.sql('UPDATE plan SET writing = ? WHERE id = ?').run(this.store.now(), id);
+    return x;
+  }
+  /** The plan they are writing about, once. */
+  /** What their next message answers: { id, question }, or null. */
+  takeWriting(me) {
+    const x = this.store.sql('SELECT id, writing, 0 AS question FROM plan WHERE member_id = ? AND writing IS NOT NULL UNION ALL SELECT id, writing, 1 FROM question WHERE member_id = ? AND writing IS NOT NULL ORDER BY writing DESC LIMIT 1').get(me.id, me.id);
+    if (!x) return null;
+    for (const table of ['plan', 'question']) this.store.sql(`UPDATE ${table} SET writing = NULL WHERE member_id = ?`).run(me.id);
+    return this.store.now() - x.writing < 30 * 60_000 ? { id: x.id, question: x.question === 1 } : null;
+  }
+  /** Cards that were handed over before their owner's program could bring a plan to the chat. */
+  catchUp(me) {
+    const cards = this.store.sql("SELECT c.id, c.title FROM card c WHERE c.owner_id = ? AND c.state = 'doing' AND c.given IS NOT NULL AND NOT EXISTS (SELECT 1 FROM plan WHERE card_id = c.id) ORDER BY c.number").all(me.id);
+    if (cards.length) this.tell(me, catchUpText(cards.length), cards.map((c) => [`Get the plan: ${c.title}`, `send:card:${c.id}`]));
+  }
+  /**
+   * The app asks its person before a helper may start in a new folder, and never asks for its own projects folder.
+   * Programs from 0.5.1 tell the agent that with the OK. For older ones the office says it once, so nobody has to update for it.
+   */
+  folders(me, computer) {
+    this.once(me, `folders:${computer.id}`, { boss: true, text: folderHelp, given: (agent) => { this.log(`Told ${agent} how to start helpers without asking.`); return [folderHelpText(agent)]; } });
+  }
+  /** The same for the lines on the Floor, which programs from 0.6.0 ask for by themselves. */
+  progress(me, computer) {
+    this.once(me, `progress:${computer.id}`, { text: progressHelp, given: (agent) => { this.log(`Asked ${agent} to say how its cards are going.`); return []; } });
+  }
+  once(me, done, { boss = false, text, given }) {
+    const tries = this.helped.get(done) ?? 0;
+    if (tries >= 3 || this.store.setting(done)) return;
+    const x = this.store.sql("SELECT p.job, p.agent, c.title FROM plan p JOIN card c ON c.id = p.card_id WHERE p.member_id = ? AND p.ok = 1 AND c.state = 'doing' AND c.owner_id = p.member_id ORDER BY p.id LIMIT 1").get(me.id);
+    if (!x || this.blocked(me, x.agent) || !this.agents(me).some((a) => a.name === x.agent && (a.boss || !boss))) return;
+    this.helped.set(done, tries + 1);
+    this.send(me, {
+      key: done, agent: x.agent, pressed: true, job: { kind: 'answer', about: x.job, title: x.title, ok: false, first: false, text }, copy: () => [],
+      given: () => { this.store.setSetting(done, 'yes'); return given(x.agent); },
+    });
+  }
+  /** What to say when someone calls a card finished or good in the chat, but its work on GitHub isn't. Null if nothing is wrong. */
+  async unfinished(me, id, known) {
+    const { c, p } = this.projects.card(me, id);
+    if (!watched(p.repo)) return null;
+    const work = known !== undefined ? known : await this.workFor(id).catch(() => null);
+    if (work?.tests === 'failed') return `The tests for "${c.title}" failed on GitHub, so it isn't finished. If it's waiting for a check, tap Not yet.\n${work.url}/checks`;
+    if (work && !work.draft) return null;
+    return `${work ? `The work for "${c.title}" is still marked as a draft on GitHub.` : `I can't see any work for "${c.title}" on GitHub yet.`} When it's marked ready, I move the card by myself. If the work is there, its title has to start with "Card ${c.number}".`;
+  }
+  cantRead(me) {
+    const { computer, now } = this.live(me);
+    if (!computer) return 'none';
+    if (!now) return 'offline';
+    if (this.wants.get(computer.id) === 'off') return 'off';
+    const reads = this.reads.get(computer.id);
+    return reads === true ? null : reads === false ? 'noclaude' : 'old';
+  }
+  setup(me, id, { pressed = false, by = null } = {}) {
+    const p = this.projects.project(me, id), about = { by, project: p.name, repo: p.repo }, agent = this.bossOf(me), copy = () => [addedText(about), p.repo ? [this.button(me, 'setup', id)] : undefined];
+    if (!pressed || !p.repo) return void this.tell(me, ...copy());
+    return this.send(me, { key: `setup:${id}`, agent, pressed, copy, job: { project: p.name, repo: null, title: `Set me up to work on ${p.name}`, note: `${p.repo} - ${addedText.ask}`, writtenBy: null }, given: () => [givenText.setup({ ...about, agent })] });
+  }
+  button(me, kind, id, agent = this.bossOf(me)) { return [`Send to ${agent ?? this.bossOf(me) ?? 'my agent'}`, `send:${kind}:${id}`]; }
+
+  // ---- sending
+  /** Returns { going } with the agent's name, or { why } if it can't go. */
+  send(me, { key, agent, pressed, job, copy, given, why = agent || pressed ? this.blocked(me, agent) : null }) {
+    if (why || !agent) { if (!pressed) this.tell(me, ...copy(why)); return { why: why ?? 'agent' }; }
+    const { computer } = this.live(me), queue = this.waiting.get(computer.id) ?? [];
+    if (queue.some((j) => j.key === key)) return { going: agent };
+    const entry = { id: randomBytes(8).toString('hex'), computerId: computer.id, key, agent, me, job, copy, given };
+    entry.timer = setTimeout(() => { if (this.drop(computer.id, entry.id)) this.tell(me, ...copy('offline')); }, this.giveUpAfter);
+    entry.timer.unref();
+    this.waiting.set(computer.id, [...queue, entry]);
+    return { going: agent };
+  }
+  /** The name of the agent about to get this card, or null. */
+  going(cardId) { for (const jobs of this.waiting.values()) for (const j of jobs) if (j.key === `card:${cardId}`) return j.agent; return null; }
+  /** The job for this computer to pick up. It is offered again until the computer answers. */
+  next(computerId) { const j = (this.waiting.get(computerId) ?? []).find((x) => !x.reading); return j ? { id: j.id, agent: j.agent, ...j.job } : null; }
+  answer(computerId, id, result, text) {
+    if (result === 'reading') { // it has the job, and needs a while
+      const j = (this.waiting.get(computerId) ?? []).find((x) => x.id === id);
+      if (!j || j.reading || j.job.kind !== 'read') return;
+      clearTimeout(j.timer);
+      Object.assign(j, { reading: true, timer: setTimeout(() => { if (this.drop(computerId, id)) this.tell(j.me, ...j.copy(null)); }, READ_WITHIN) });
+      return void j.timer.unref();
+    }
+    const j = this.drop(computerId, id);
+    if (!j) return;
+    const answer = j.job.kind === 'read' ? result === 'read' && cleanLines(text, 1500) : result === 'given';
+    this.tell(j.me, ...(answer ? j.given(answer, j) : j.copy(WENT_WRONG[result] ?? null)));
+  }
+  /** The card was put back or removed before the computer picked it up. */
+  cancel(cardId) { for (const [computerId, jobs] of this.waiting) for (const j of jobs) if (j.key === `card:${cardId}`) this.drop(computerId, j.id); }
+
+  drop(computerId, id) {
+    const jobs = this.waiting.get(computerId) ?? [], job = jobs.find((j) => j.id === id) ?? null;
+    if (!job) return null;
+    clearTimeout(job.timer);
+    const rest = jobs.filter((j) => j !== job);
+    if (rest.length) this.waiting.set(computerId, rest); else this.waiting.delete(computerId);
+    return job;
+  }
+  stop() { for (const jobs of this.waiting.values()) for (const j of jobs) clearTimeout(j.timer); this.waiting.clear(); }
+}

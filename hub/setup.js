@@ -1,0 +1,203 @@
+// The steps the bot gives someone to connect their computer: one message at a time, for the computer they pick.
+// Each function returns { text, entities }. The entities mark the commands, so Telegram shows them in a box that copies with a tap.
+
+export const COMPUTERS = { windows: 'Windows', mac: 'Mac', linux: 'Linux' };
+
+/** Joins plain text and commands. Telegram counts places in a message the way JavaScript counts a string. */
+export function message(...parts) {
+  let text = '';
+  const entities = [];
+  for (const part of parts) {
+    if (typeof part === 'string') { text += part; continue; }
+    entities.push({ type: 'pre', offset: text.length, length: part.run.length });
+    text += part.run;
+  }
+  return { text, entities };
+}
+export const run = (...lines) => ({ run: lines.join('\n') });
+
+const TERMINAL = {
+  windows: 'Open PowerShell from the Start menu',
+  mac: 'Open the Terminal app',
+  linux: 'Open a terminal',
+};
+
+const network = {
+  title: 'Join the private network',
+  windows: () => ['1. Install Tailscale and sign in. A free account is fine:\nhttps://tailscale.com/download/windows\n\n'],
+  mac: () => ['1. Install Tailscale and sign in. A free account is fine:\nhttps://tailscale.com/download/mac\n\n'],
+  linux: () => ['1. Open a terminal and install Tailscale. The first line is for Ubuntu, Debian and Mint. On anything else, install curl your usual way:\n',
+    run('sudo apt install -y curl', 'curl -fsSL https://tailscale.com/install.sh | sh', 'sudo tailscale up'),
+    '\nOpen the link it prints and sign in. A free account is fine.\n\n'],
+  after: ({ url, host, share }) => [`2. ${share ? `Open this invite and accept it with that same account. Don't pass it on:\n${share}` : `Open the Tailscale invite that ${host} sent you, and accept it with that same account. If you don't have one, ask ${host}.`}\n\n3. Check it. On that computer, open this page:\n${url}\n\nIf you see "This floor is for members", this part is done. If the page doesn't load, check that Tailscale is on and that you accepted the invite.`],
+};
+
+const inTheApp = `When it opens, choose to work on your own, then Claude Code, then the free version. If you don't have Claude Code, the app can install it. It needs a paid Claude plan.
+
+Then do these two things:
+- In Settings, under Autonomy & Budgets, choose ask-first. Otherwise your agents can change things on your computer without asking you.
+- Say hello to your first agent, so there is someone in your office.`;
+const app = {
+  title: 'Get the app',
+  windows: () => [`1. Download Munder Difflin for Windows and run it:\nhttps://harnessmd.com/download\n\n2. ${inTheApp}`],
+  mac: () => [`1. Download Munder Difflin for macOS, open the file, and drag the app into Applications:\nhttps://harnessmd.com/download\n\n2. ${inTheApp}`],
+  linux: () => ['1. Download Munder Difflin for Linux. Leave it in your Downloads folder:\nhttps://harnessmd.com/download\n\n2. Install the piece it needs to start. On Ubuntu 22.04, type libfuse2 instead:\n',
+    run('sudo apt install -y libfuse2t64'), '\n3. Start it:\n',
+    run('chmod +x ~/Downloads/Munder-Difflin-*.AppImage', '~/Downloads/Munder-Difflin-*.AppImage --no-sandbox'),
+    `\nUbuntu stops the app from opening without that last option. It turns off one of the app window's own protections.\n\n4. ${inTheApp}`],
+};
+
+const node = {
+  title: 'Get Node',
+  intro: (os) => [`Node runs the small program that connects you. ${TERMINAL[os]} and check if you have it:\n`, run('node -v'), '\nIf it says v20 or higher, skip to the next step.\n\n'],
+  windows: () => ['If not, download the Windows Installer (.msi) and run it:\nhttps://nodejs.org/en/download\n\nThen close PowerShell and open it again.'],
+  mac: () => ['If not, download the macOS Installer (.pkg) and run it:\nhttps://nodejs.org/en/download\n\nThen close Terminal and open it again.'],
+  linux: () => ['If not, run this:\n', run('curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash'), '\nClose the terminal, open a new one, and run:\n', run('nvm install 24')],
+};
+
+const connect = {
+  title: 'Connect to the office',
+  any: ({ os, url, code, host }) => [`Keep the app open${url.includes('.ts.net') ? ' and Tailscale on' : ''}. ${TERMINAL[os]}.\n\n1. Connect. The code is only for you. It works once, for a day:\n`,
+    run('cd ~', `${os === 'windows' ? 'curl.exe' : 'curl'} -O ${url}/office.mjs`, `node office.mjs join ${url} ${code}`),
+    '\n2. Pick which agents your friends can see. They see names, roles and who is working, and in projects you share, how your cards are going:\n', run('node office.mjs share'),
+    '\n3. Go live, and leave this window open. The first time, it asks if cards you take can go straight to your agent. I suggest yes:\n', run('node office.mjs run'),
+    `\nNow send me /status. You should be on the list. /floor gives you a link to see everyone.\n\nAfter a restart, open the app, then run these:\n`, run('cd ~', 'node office.mjs run'),
+    `\nIf something goes wrong, tell ${host} what the window says. If this computer was connected before, run "node office.mjs leave" first. A new computer replaces your old one.`],
+};
+
+// ---- work for someone's agent. Each says what to copy, for when it can't go straight there.
+
+/** The commands that put the newest office program on a computer. They are the same on Windows, Mac and Linux. */
+export const update = (url) => run('cd ~', `node -e "fetch('${url}/office.mjs').then(r=>r.ok?r.text():Promise.reject(r.status)).then(t=>require('fs').writeFileSync('office.mjs',t))"`, 'node office.mjs run');
+
+/** What is stopping a job going straight to someone's agent, and how to fix it. */
+export function whyText(why, url) {
+  const then = '\nThen tap the Send button.';
+  return message(...({
+    old: ['To skip the copying, update the office program on your computer. You only do this once. In the window where it runs, press Ctrl+C, paste this, and answer yes:\n', update(url), then],
+    off: ['To skip the copying, open a new terminal on your computer and paste this. You only do this once:\n', run('cd ~', 'node office.mjs jobs on'), then],
+    auto: ["To skip the copying, choose ask-first in the app's Settings, under Autonomy & Budgets, then close the app and open it again. I don't pass work on while your app is set to act without asking you."],
+    offline: ["Your computer didn't answer. When the app and the office program are both running on it, tap the Send button."],
+    closed: ['Munder Difflin is closed on your computer. Open it, wait a minute, then tap the Send button.'],
+    noclaude: ["I can't find Claude Code on your computer, so there's nothing there to read it with. If you have it, open a new terminal and check that this works. Then stop the office program with Ctrl+C and start it again:\n", run('claude --version'), then],
+    none: ["You haven't connected a computer yet. Send /setup and I'll take you through it."],
+    agent: ["I couldn't find an agent of yours that's awake. Wake one up in the app. If it's a new one, open a new terminal and paste this to pick it:\n", run('cd ~', 'node office.mjs share'), then],
+  }[why] ?? []));
+}
+/** One message after another, with the marked commands kept in the right place. */
+const joined = (a, b) => ({ text: a.text + b.text, entities: [...a.entities, ...b.entities.map((e) => ({ ...e, offset: e.offset + a.text.length }))] });
+
+/** Sent to someone added to a project. Their agent does the setting up. */
+export function addedText({ by, project, repo }) {
+  const start = by ? `${by} added you to ${project}.` : `Getting set up for ${project}.`;
+  if (!repo) return message(`${start} Send /board ${project} to see it.`);
+  return message(`${start}\n\nTo get set up, tap the button. Or copy this to Michael, or whichever agent you use:\n`, run(`Set me up to work on ${project}: ${repo}`, addedText.ask),
+    `\nTo see the jobs, send /board ${project}. To take one, send /floor and open the Board.`);
+}
+addedText.ask = 'Read START.md there and follow the part for agents. Ask me before you install anything.';
+
+const TESTS = {
+  passed: 'Tests: passed on GitHub.',
+  failed: "Tests: failed on GitHub, so it isn't ready. Tap Not yet to send it back.",
+  running: 'Tests: still running on GitHub.',
+  waiting: "Tests: not run yet. GitHub asks the project's owner first when someone is new. Open the link and press Approve and run.",
+  none: "Tests: GitHub hasn't run any on this version.",
+  unknown: "Tests: I couldn't see how they went.",
+};
+const testsLine = (work) => (TESTS[work.tests] ? `${TESTS[work.tests]}\n${work.files.some((f) => f.startsWith('.github/') || f === 'package.json') ? 'Careful: this work changes how the project runs its tests, so a pass says less than usual.\n' : ''}` : '');
+/** Why something shouldn't be merged right now, or null. */
+export const testsWait = (work) => ({
+  failed: 'The tests failed on GitHub.',
+  running: 'The tests are still running on GitHub. Try again in a minute.',
+  waiting: "The tests haven't run yet. GitHub asks you first when someone is new, so open this, press Approve and run, and try again when they pass.",
+  unknown: "I can't see how the tests went right now. Try again in a minute.",
+}[work.tests] ?? null);
+
+/** Sent to everyone else in the project when a card is ready to check. `work` is its pull request, if it was found. */
+export function checkText({ project, repo, title, owner, work }) {
+  const start = `${owner}'s card is ready to check in ${project}: ${title}\n\n`, end = 'One person checking is enough.';
+  if (work?.draft) return message(start, `But ${owner}'s work is still marked as a draft on GitHub, so it isn't finished. There's nothing for you to check yet. Tap Not yet to put the card back, and I'll tell you when it's ready.\n${work.url}`);
+  if (!work) return message(start, repo ? `I couldn't find its pull request on GitHub, so ask ${owner} to show you. ` : '', end);
+  const files = work.files.slice(0, 6).join(', ') + (work.files.length > 6 ? ` and ${work.files.length - 6} more` : '');
+  return message(start, `What ${owner} says it does:\n${work.about ? `"${work.about.replace(/"/g, "'").replace(/\s*\n\s*/g, ' ')}"` : 'Nothing was written.'}\n\n${testsLine(work)}Files: ${files || 'none'}\nBy ${work.login} on GitHub: ${work.url}\n\nFor a second opinion, tap Have Claude read it. The answer comes here, and you don't have to open anything. ${end}`);
+}
+/** Claude's answer. */
+checkText.read = ({ owner, title, work, text }) => message(`Claude read ${owner}'s work: ${title}\n\n${text}\n\nClaude only read it. It didn't run anything, and it can be wrong.\n${testsLine(work)}${work.url}`);
+checkText.unread = ({ owner, title, work, why }) => message(`${why === 'offline' ? "Your computer didn't answer, so Claude couldn't read" : "Claude couldn't read"} ${owner}'s work this time: ${title}\n\n${why === 'offline' ? 'When the office program is running there, tap the button to try again.' : 'It may be out of use for now or not signed in. Tap the button to try again.'} Or look for yourself:\n${work.url}`);
+/** Sent to whoever adds a card's work to the project, when it has been checked. */
+export const mergeText = ({ title, work, button = false }) => (button ? `"${title}" is checked. Tap Merge it to add it to the project.\n${testsLine(work)}${work.url}`
+  : `"${title}" is checked. To add it to the project, open this and press Merge pull request:\n${work.url}${TESTS[work.tests] ? `\n${TESTS[work.tests]}` : ''}`);
+
+/** Sent when it went straight to their agent. */
+export const planText = ({ agent, title, text, first }) => message(first
+  ? `${agent}'s plan for "${title}":\n\n${text}\n\nOK starts it. After that it does the whole card by itself, without asking you about each step, and I tell you when it's ready to check.`
+  : `${agent} needs you for "${title}":\n\n${text}`);
+export const passedText = ({ agent, title, ok, first }) => (ok ? (first ? `${agent} has your OK for "${title}" and is starting. I'll tell you if it needs you, and when it's ready to check.` : `${agent} has your yes for "${title}".`) : `${agent} has your answer about "${title}".`);
+export function notPassedText({ agent, title, ok, text, why, url }) {
+  const start = message(`I couldn't get your answer about "${title}" to ${agent}.${ok ? '' : ` You wrote:\n\n${text}`}`);
+  return why ? joined(start, whyText(why, url)) : joined(start, message('Try again in a minute.'));
+}
+export const askWhatText = ({ agent, title }) => `What should I tell ${agent} about "${title}"? Your next message here goes straight to it.`;
+/** For office programs from before 0.5.1, which don't tell an agent this when you OK its plan. In the owner's words, to their own agent. */
+export const folderHelp = [
+  "I don't want to approve folders for temps in the app. This is only about folders. Anything else the app asks me about still waits for me. It goes for every card you have from me, and for later ones too.",
+  "If you start a temp, start it in a folder the app already allows, or in one inside the hive's own projects folder (hive/projects/ and the project's name). That one never needs my approval. If the project isn't there yet, put a copy there yourself first, set up the same way as the one you have, with the same name and email for git. Leave the old copy as it is.",
+  'Leave permission settings out of the request, because the app refuses them.',
+  'If a request of yours is waiting for my approval now, take it back and send a new one with the new folder, so nothing starts twice.',
+].join('\n');
+/** To an agent whose approved card had to wait for others, once they are finished. In the owner's words. */
+export const freedHelp = (cards) => {
+  const names = cards.map((c) => `card ${c.number} ("${c.title}")`), list = names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `This card had to wait for ${list}. ${cards.length > 1 ? 'They are' : 'It is'} finished now, so nothing is in the way any more. I already said OK to your plan. Get the newest version of the project, check that what you need is in it, and start. If you have started already, just go on.`;
+};
+/** For office programs from before 0.6.0, which don't ask for this when you OK a plan. In the owner's words, to their own agent. */
+export const progressHelp = [
+  'My friends in this project can see on our office\'s Floor how a card is going. While you work on one, keep one short line about it in the file named below. Start the line with "Now:", like this: Now: testing the login button',
+  "Write a new line when the work moves to a new step, or when you're waiting for something, and say what for. Replace what's in the file. Don't check on helpers just for this.",
+  'My friends read these lines, so leave out folder names, passwords and anything private.',
+  "Don't stop or wait for me after a Now line. If you have a question for me, write it to the same file without Now, as before.",
+  'Do the same for later cards from the office, each in its own file.',
+].join('\n');
+export const folderHelpText = (agent) => `You don't have to approve any folders in Munder Difflin. I told ${agent} to start helpers in the app's own projects folder, which doesn't need your approval. If the app's Inbox still shows a request for a folder, you can ignore it.`;
+/** Claude's answer about someone's own card. Only a clear yes about all of it comes with a button to merge. */
+export const ownReadText = ({ title, project, work, text, verdict, leads = false, rules = false }) => message(`Claude read your work: ${title}\n\n${text}\n\n${testsLine(work)}${verdict === 'good'
+  ? `It's your card, so you can add it to ${project} yourself. Nobody else has to look first.` : `${work.cut ? 'It was too long for Claude to read all of it' : rules ? 'It changes how the project runs its tests' : "Claude didn't clearly approve it"}. ${leads ? 'You lead the project, so you decide: merge it anyway, ask a friend, or tap Not yet to go on with it.' : "So I've asked the others to check this one. Or tap Not yet to go on with it."}`}\n${work.url}`);
+/** To their own agent, in their words, when GitHub can't merge its work. */
+export const clashHelp = (base) => `GitHub can't merge the work for this card, because it clashes with something that was added since. Get the newest ${base} from GitHub, bring it into this card's branch, and sort out the clash so both pieces keep working. Run the tests, then push to the same pull request and keep it marked ready. Don't merge the pull request yourself.`;
+/** Their agent says it's done, but there is nothing on GitHub, so nothing would ever move the card on. */
+export const saidDoneText = ({ agent, title, project, text }) => message(`${agent} says "${title}" in ${project} is done:\n\n${text}\n\nThere's nothing on GitHub for it. If that's right for this card, tap It's done. If work is missing, tap Not yet and tell ${agent} what.`);
+/** The app's own ASK ME question from their office manager. `options` are the choices it gave. */
+export const questionText = ({ agent, title, text, options }) => message(`${agent} has a question for you.${title ? `\nAbout: ${title}` : ''}\n\n${text}${options.some((o) => o.detail) ? `\n\n${options.map((o) => `- ${o.label}${o.detail ? `: ${o.detail}` : ''}`).join('\n')}` : ''}`);
+export const notAskedText = ({ agent, title, said, why, url }) => (why === 'gone' ? message(`${agent}'s question about "${title}" was answered in the app or taken back, so I didn't pass on your answer.`) : notPassedText({ agent, title, ok: false, text: said, why, url }));
+export const freeText = ({ title, project, first }) => message(`"${title}" in ${project} can start now, because ${first.length > 1 ? 'the cards it waited for are' : `"${first[0].title}" is`} finished. Nobody has it yet.`);
+export const waitingText = (n) => message(`${n === 1 ? 'Something has' : `${n} things have`} been waiting for you for a while.`);
+export const remindText = (cards) => message(`${cards.length === 1 ? 'A card is' : `${cards.length} cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c) => `- ${c.title} (${c.owner ?? 'nobody'}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nTap one to see what it does and say if it looks good. One person checking each card is enough.`);
+export const catchUpText = (many) => `Your office program can now bring your agent's plans here. You have ${many === 1 ? 'a card' : `${many} cards`} from before that. If your agent hasn't started, tap to get the plan. Then you can OK it from here.`;
+
+export const givenText = ({ project, title, agent, plans = false, watched = false }) => message(plans ? `I gave your card to ${agent}: ${title} (${project})\n\nThe plan comes here for your OK, usually in a few minutes. You don't have to open the app.` : `I gave your card to ${agent}: ${title} (${project})\n\nOpen Munder Difflin on your computer. ${agent} will show you a plan and wait for your OK. ${watched ? "When it's finished, your agent marks it ready on GitHub and I tell the others. There's nothing to tap here." : 'When it works, tap Ready to check.'}`);
+givenText.setup = ({ project, agent }) => message(`I asked ${agent} to set you up for ${project}. Open Munder Difflin on your computer. ${agent} asks before installing anything, and gives you a code to sign in to GitHub.`);
+
+/** Sent to someone who takes a card, when it can't go straight to their agent. */
+export function takenText({ project, repo, title, note, agent, why = null, url = '', watched = false }) {
+  const text = message(`You have a card in ${project}: ${title}\n\nRead it, then copy this and send it to ${agent ?? 'your agent'}:\n`,
+    run(`Do this job for ${project}, and nothing else: ${title}`, ...(note ? [note] : []), `${repo ? "Work in the project's folder, and read CLAUDE.md there first. " : ''}Show me your plan before you change anything.`), '\n');
+  return why ? joined(text, whyText(why, url)) : joined(text, message(watched ? "When it's finished, your agent marks it ready on GitHub and I tell the others." : 'When it works, tap Ready to check.'));
+}
+
+/** Sent to whoever did the work, when someone has checked it. */
+export const checkedText = ({ by, title, project, good, merged = false }) => (good ? `${by} checked "${title}" in ${project}, and it looks good. It's done${merged ? ' and merged' : ''}.`
+  : `${by} checked "${title}" in ${project} and says not yet. Ask them what to fix. When it's fixed, tap Ready to check.`);
+
+export const stepsFor = (needsTailscale) => [...(needsTailscale ? [network] : []), app, node, connect];
+
+export function whichComputer(hello = '') {
+  return message(`${hello}Which computer will your agents run on?\n\nI'll take you through it one step at a time. It's easiest if you also open this chat on that computer, at web.telegram.org, so you can copy the commands.`);
+}
+
+/** Step number `at`, counted from 0. `makeCode` is only called for the step that shows a code. */
+export function stepText({ os, at, steps, url, host, share = null, makeCode }) {
+  const step = steps[at], about = { os, url, host, share };
+  if (step === connect) about.code = makeCode();
+  const body = [...(step.intro?.(os) ?? []), ...(step.any ?? step[os])(about), ...(step.after?.(about) ?? [])];
+  return message(`${COMPUTERS[os]}, step ${at + 1} of ${steps.length}: ${step.title}\n\n`, ...body);
+}

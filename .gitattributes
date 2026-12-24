@@ -1,0 +1,4 @@
+# The same line endings everywhere, so the server's scripts work whoever saved them.
+* text=auto eol=lf
+*.woff2 binary
+*.png binary

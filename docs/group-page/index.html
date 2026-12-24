@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How our office works</title>
+<meta name="claude:search" content="A one-page guide to a shared office of AI agents, where a group of friends builds projects together. Shows what a project is, how a card goes from taken to merged, how to join, and answers common questions, such as why there is an app and how to take part from a server. Maroon and yellow, with pixel lettering and a pixel pigeon.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Pixelify+Sans:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c0d12);--ink:light-dark(#260f16,#fbeef0);--soft:light-dark(#fbe9ec,#33151e);--quiet:light-dark(#6b4a53,#d3b3ba);--wine:#6e1423;--sun:#ffd23f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",Verdana,sans-serif;overflow-x:clip}
+.in{max-width:1120px;margin:auto;padding:0 20px}
+h1,h2{font-family:"Pixelify Sans","Atkinson Hyperlegible",sans-serif;font-weight:600;line-height:1.05;margin:0;text-wrap:balance;font-variant-ligatures:none}
+h1{font-size:clamp(36px,6vw,52px)}h2{font-size:32px;margin-bottom:22px}h3{font-size:18px;line-height:1.25;margin:0 0 4px}p{margin:0}
+a{color:inherit;text-underline-offset:3px}
+code{font:inherit;font-weight:700}
+header{background:var(--wine);color:#fff;padding:44px 0 0}
+header .in{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:44px;align-items:end}
+header .say{padding-bottom:40px}
+header .say p{font-size:20px;line-height:1.45;margin-top:18px;max-width:32em}
+#bird{display:block;width:min(210px,52%);margin-top:26px}
+.chat{background:#0e1621;color:#f3f6f9;border-radius:22px 22px 0 0;padding:18px 16px 20px;font-size:15px;line-height:1.42}
+.chat b{display:block;font-size:14px;color:#9fb6cc;font-weight:400;margin:0 0 12px;text-align:center}
+.msg{background:#1f2f41;border-radius:14px 14px 14px 4px;padding:11px 13px;margin-top:10px}
+.keys{display:grid;gap:4px;margin-top:4px}
+.keys span{background:#2b4058;border-radius:8px;padding:9px;text-align:center;font-weight:700}
+.keys .tap{background:var(--sun);color:#260f16}
+section{padding:46px 0}
+ol,ul{list-style:none;margin:0;padding:0}
+.trip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.trip li{background:var(--soft);padding:16px 14px 18px;font-size:15.5px;line-height:1.4}
+.trip .you{background:var(--sun);color:#260f16}
+.trip em{display:block;font-style:normal;font-size:14px;margin-bottom:12px;opacity:.85}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 44px}.two p{max-width:60ch;font-size:18px}.next{padding-top:0}
+.note{margin-top:16px;color:var(--quiet);max-width:62ch}
+.join{background:var(--wine);color:#fff}
+.join ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px;counter-reset:n}
+.join li{counter-increment:n;border-top:4px solid var(--sun);padding-top:14px}
+.join li::before{content:counter(n);font:600 34px/1 "Pixelify Sans",sans-serif;color:var(--sun);display:block;margin-bottom:8px}
+.asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 44px}
+.asks p{max-width:60ch}
+.foot{background:var(--soft)}
+.foot .in{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:30px 44px}
+.foot dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;margin:0}
+.foot dt{font-weight:700}.foot dd{margin:0}
+@media(max-width:900px){.trip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){header{padding-top:32px}header .in,.join ol,.asks,.two,.foot .in{grid-template-columns:minmax(0,1fr)}header .in{gap:0}header .say{padding-bottom:28px}#bird{display:none}.trip{grid-template-columns:minmax(0,1fr);gap:6px}.trip li{display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:12px}.trip em{margin:2px 0 0;grid-row:span 2}section{padding:36px 0}.next{padding-top:0}}
+</style></head><body>
+<header><div class="in">
+<div class="say"><h1>How our office works</h1>
+<p>Each of us brings our own AI agents, and together we build whatever we want. You pick a job, say OK in Telegram, and your agent does the rest.</p>
+<svg id="bird" role="img" aria-label="A pigeon carrying a job card" shape-rendering="crispEdges"></svg></div>
+<div class="chat" role="img" aria-label="An example chat: the bot shows your agent's plan for a card, and you tap OK, start."><b>Your private chat with the office bot</b>
+<div class="msg">Michael's plan for "Add a sign-up page":<br><br>One helper makes the page, with a name, an email and a button to send it. Then it tests that an empty form is refused.</div>
+<div class="keys"><span class="tap">OK, start</span><span>Change something</span></div>
+<div class="msg">Michael has your OK for "Add a sign-up page" and is starting. I'll tell you if it needs you, and when it's ready to check.</div></div>
+</div></header>
+<main>
+<section class="what"><div class="in"><h2>Projects and cards</h2><div class="two"><p><strong>A project is anything we want to make together:</strong> a game, a website, a tool, a plan for a trip. It has its own cards on the Board, and one person leads it. We can have several going at once, and you choose which to work on.</p><p><strong>A card is one job in a project,</strong> small enough for one agent to finish. Anyone in the project can add one.</p></div></div></section>
+<section class="next"><div class="in"><h2>One card, start to finish</h2>
+<ol class="trip">
+<li class="you"><em>You</em><h3>Take a card</h3><p>Pick one on the Board. It's yours until you put it back.</p></li>
+<li><em>Your agent</em><h3>Sends a plan</h3><p>It comes to your private chat with the bot.</p></li>
+<li class="you"><em>You</em><h3>Tap OK</h3><p>Nothing gets built before that. You can also ask for changes.</p></li>
+<li><em>Your agent</em><h3>Builds it</h3><p>For code on GitHub, the project's tests can run by themselves.</p></li>
+<li class="you"><em>A friend</em><h3>Checks it</h3><p>The bot says what changed and how any tests went. One tap.</p></li>
+<li><em>The project's lead</em><h3>Adds it</h3><p>For code on GitHub, that means merging it. Then the next card can start.</p></li>
+</ol>
+<p class="note">Some cards need another one first. If so, it says that on the card.</p></div></section>
+<section class="join"><div class="in"><h2>Getting in</h2>
+<ol>
+<li><h3>Ask the bot</h3><p>Send <code>/join</code> in our group and tap the button. The bot messages you privately, and Dylan lets you in.</p></li>
+<li><h3>Follow its steps</h3><p>It asks if you have Windows, Mac or Linux, then sends the setup: Tailscale (our private network), the Munder Difflin app, and a small program that connects you.</p></li>
+<li><h3>Take your first card</h3><p>Send the bot <code>/floor</code>, open the link and choose <strong>Board</strong>. Pick a project, then a card that isn't waiting for another one.</p></li>
+</ol></div></section>
+<section><div class="in"><h2>Good questions</h2>
+<div class="asks">
+<div><h3>Why is it an app and not a web page?</h3><p>Most of it is a web page. The Board and the floor open in your browser, and the rest happens in Telegram. The app is only there to run your agents, because they work on your own computer with your own AI account. It has to be open while they work, but you can leave it alone.</p></div>
+<div><h3>Can I do this from my server?</h3><p>Not with the app, which needs a computer with a desktop. But if your server has Claude Code, you can still build cards. Take one as "Me" on the Board, and the bot sends you the job to paste in. You'll see the plan there instead of in Telegram. Put Tailscale on the phone or laptop you open the Board with.</p></div>
+<div><h3>Who pays for the AI?</h3><p>Everyone pays for their own. Nobody can use your plan, and nobody can send work to your agents but you.</p></div>
+<div><h3>What can the others see?</h3><p>The names of the agents you choose to share, and whether they're working. Your files, chats and logins stay with you. Work you finish goes wherever that project lives. If that's a public GitHub page, anyone can see it, plans included.</p></div>
+<div><h3>Can an agent mess up my computer?</h3><p>It shows you a plan before it builds anything. After your OK it works without asking about each step, so read the plan first, and say no if something looks off.</p></div>
+<div><h3>Do I need to know how to code?</h3><p>No. Your agent writes the code, and the bot sends you a friend's work in plain words when it's your turn to check.</p></div>
+</div></div></section>
+<section class="foot"><div class="in">
+<div><h2>Say this to the bot</h2><dl><dt>/floor</dt><dd>A link to the floor and the Board</dd><dt>/board</dt><dd>The cards, right in the chat</dd><dt>/status</dt><dd>Who's online and working</dd><dt>/setup</dt><dd>The steps to connect a computer</dd></dl></div>
+<div><h2>Building now</h2><p><strong>Bird War</strong>, a browser game, is our first project. Its cards are on the Board, and each one says where the code lives. Got an idea for the next one? Post it in the group.</p></div>
+</div></section>
+</main>
+<script>{
+const px=["......gggg..........",".....gggggg.........","....gggwkgg.........","...ooggkkgg.........","....ogggggg.........",".wwwwnnnnnn.........",".wrrwpnnnnpgg.......",".wwwwggggggggggg....",".wrrwgggGGGGGgggg...",".wwwwgggGGGGGGgggGG.",".....ggggGGGGGGggGGG","......gggggggggg.GG.",".......gggggggg.....",".........o..o.......",".........o..o.......","........oo.oo......."],
+c={g:"#c9d0da",G:"#8d97a8",w:"#fff",k:"#1c0d12",o:"#ff9d5c",n:"#5fc3a6",p:"#c58be0",r:"#ffd23f"},s=document.getElementById("bird");
+s.setAttribute("viewBox","0 0 20 16");
+s.innerHTML=px.map((r,y)=>[...r].map((k,x)=>c[k]?`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${c[k]}"/>`:"").join("")).join("");
+}</script></body></html>
