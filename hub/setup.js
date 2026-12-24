@@ -90,9 +90,9 @@ const joined = (a, b) => ({ text: a.text + b.text, entities: [...a.entities, ...
 /** Sent to someone added to a project. Their agent does the setting up. */
 export function addedText({ by, project, repo, everybody = false }) {
   const start = by ? `${by} added you to ${project}.` : everybody ? `You're in ${project} now, like everybody in the office.` : `Getting set up for ${project}.`;
-  if (!repo) return message(`${start} Send /board ${project} to see it.`);
+  if (!repo) return message(`${start} Send /board to see it.`);
   return message(`${start}\n\nTo get set up, tap the button. Or copy this to Michael, or whichever agent you use:\n`, run(`Set me up to work on ${project}: ${repo}`, addedText.ask),
-    `\nTo see the jobs, send /board ${project}. To take one, send /floor and open the Board.`);
+    `\nTo see the jobs, send /board. To take one, send /floor and open the Board.`);
 }
 /** "A, B and C" */
 export const listed = (names) => (names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);

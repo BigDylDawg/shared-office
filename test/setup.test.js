@@ -83,5 +83,5 @@ test('people get the exact message to hand to their agent', async (t) => {
   const [job] = commands(last(20)); assert.match(job, /^Do this job for Bird War, and nothing else: The fight\nx{600}\nWork in the project's folder/); assert.match(job, /Show me your plan before you change anything\.$/);
   assert.equal(last(10), undefined, 'only the person who took it is told');
   const n = tg.calls.length; assert.throws(() => projects.changeCard(dylan, card.id, { action: 'take' })); await tg.settled(); assert.equal(tg.calls.length, n);
-  projects.makeProject(dylan, { name: 'Trip', kind: 'research', people: ['Rob'] }); await tg.settled(); assert.equal(last(20).text, 'Dylan added you to Trip. Send /board Trip to see it.');
+  projects.makeProject(dylan, { name: 'Trip', kind: 'research', people: ['Rob'] }); await tg.settled(); assert.equal(last(20).text, 'Dylan added you to Trip. Send /board to see it.');
 });

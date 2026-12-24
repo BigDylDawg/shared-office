@@ -147,9 +147,16 @@ test('over Telegram: /board shows your own projects, only in private', async (t)
   assert.equal(tg.said(20).at(-1), 'Gift\n\nTo do (1)\n1. Buy a hat\n   Free to take.');
   assert.ok(!tg.said(-500).join().includes('Buy a hat')); assert.equal(tg.said(66).length, 0);
   hub.projects.changeProject(riley, id, { action: 'add', person: 'Dylan' }); await tg.settled();
-  assert.equal(tg.said(10).at(-1), 'Riley added you to Gift. Send /board Gift to see it.');
-  hub.projects.makeProject(dylan, { name: 'Trip', kind: 'code' }); tg.write(d, '/board'); await tg.settled(); assert.match(tg.said(10).at(-1), /Which one\?.*\n\nYour projects: Gift, Trip/);
-  tg.write(d, '/board gif'); await tg.settled(); assert.match(tg.said(10).at(-1), /^Gift/);
+  assert.equal(tg.said(10).at(-1), 'Riley added you to Gift. Send /board to see it.');
+  const buttons = (m) => (m.reply_markup?.inline_keyboard ?? []).map((row) => row.map((b) => [b.text, b.callback_data])), last = (method) => tg.calls.findLast((c) => c.method === method && c.chat_id === 10), press = async (who, data) => { tg.press(who, data); await tg.settled(); };
+  tg.write(d, '/board'); await tg.settled(); assert.match(tg.said(10).at(-1), /^Gift/, 'with one project there is nothing to pick'); assert.deepEqual(buttons(last('sendMessage')), []);
+  const trip = hub.projects.makeProject(dylan, { name: 'Trip', kind: 'code' }), both = [[['Gift', `board:show:${id}`]], [['Trip', `board:show:${trip}`]]]; tg.write(d, '/board'); await tg.settled(); assert.equal(tg.said(10).at(-1), 'Which project?'); assert.deepEqual(buttons(last('sendMessage')), both);
+  // A tap shows the cards in the same message, and another one goes back.
+  const sent = tg.said(10).length; await press(d, `board:show:${id}`); let now = last('editMessageText'); assert.equal(now.text, 'Gift\n\nTo do (1)\n1. Buy a hat\n   Free to take.'); assert.deepEqual(buttons(now), [[['Other projects', 'board:all:0']]]);
+  await press(d, 'board:all:0'); now = last('editMessageText'); assert.equal(now.text, 'Which project?'); assert.deepEqual(buttons(now), both); assert.equal(tg.said(10).length, sent);
+  tg.write(d, '/board gif'); await tg.settled(); assert.match(tg.said(10).at(-1), /^Gift/); tg.write(d, '/board Nope'); await tg.settled(); assert.equal(tg.said(10).at(-1), "I can't find that one. Which project?"); assert.deepEqual(buttons(last('sendMessage')), both);
+  // An old button shows nothing to someone who isn't in the project, or isn't in the office.
+  hub.projects.changeProject(riley, id, { action: 'drop', person: 'Dylan' }); const edits = () => tg.calls.filter((c) => c.method === 'editMessageText').length, before = edits(); await press(d, `board:show:${id}`); await press(tg.person(66, 'M'), `board:show:${id}`); assert.equal(edits(), before); assert.ok(!tg.said(66).length);
 });
 
 test('a project keeps the whole name somebody gave it, and its lead can change it', async (t) => {

@@ -123,6 +123,7 @@ export const NEWS = [
     'I now offer free cards to everybody who can do them, also when you already have a card in Doing. Take as many as you like.',
     'A project that has everybody in it now adds people who join the office by itself. Whoever leads a project can change that on the Board, under Manage this project.',
   ] },
+  { id: 22, items: ['/board now gives you a button for each of your projects. Tap one to see its cards, with no name to type.'] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */
