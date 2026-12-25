@@ -8,7 +8,7 @@ export class TelegramError extends Error {
 
 export function makeTelegram(token, base = 'https://api.telegram.org') {
   // The token is part of the address, so errors are rebuilt here without it.
-  return async function telegram(method, params = {}, { seconds = 15, signal } = {}) {
+  async function call(method, params = {}, { seconds = 15, signal } = {}) {
     let res;
     try {
       res = await fetch(`${base}/bot${token}/${method}`, {
@@ -21,6 +21,16 @@ export function makeTelegram(token, base = 'https://api.telegram.org') {
     const body = await res.json().catch(() => null);
     if (!body?.ok) throw new TelegramError(method, body?.error_code ?? res.status, body?.description ?? 'no reason given', body?.parameters?.retry_after);
     return body.result;
+  }
+  // Much of the office sends a message without waiting for it. Two at once take two connections, and either can arrive first.
+  // So each chat gets one message at a time, in the order they were sent. One that fails doesn't hold up the next.
+  const newest = new Map(); // the last message on its way to each chat
+  return function telegram(method, params = {}, how) {
+    if (method !== 'sendMessage') return call(method, params, how);
+    const chat = params.chat_id, send = () => call(method, params, how), before = newest.get(chat);
+    const sent = before ? before.then(send, send) : send(), forget = () => { if (newest.get(chat) === sent) newest.delete(chat); };
+    newest.set(chat, sent); sent.then(forget, forget);
+    return sent;
   };
 }
 
