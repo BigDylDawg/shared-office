@@ -45,7 +45,13 @@ export class Store {
     if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const file = folder ? join(folder, 'office.db') : ':memory:';
     this.db = new DatabaseSync(file);
-    if (folder && process.platform !== 'win32') chmodSync(file, 0o600);
+    // A damaged file is let go of again, because Windows can't move or replace one that is still open.
+    try { if (folder && process.platform !== 'win32') chmodSync(file, 0o600); this.prepare(); } catch (error) { this.db.close(); throw error; }
+    this.statements = new Map();
+  }
+
+  /** Makes the tables, and adds what older offices don't have yet. */
+  prepare() {
     this.db.exec(`
       PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS member (
@@ -111,7 +117,6 @@ export class Store {
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('idea') WHERE name = 'how'").get()) this.db.exec("ALTER TABLE idea ADD COLUMN how TEXT NOT NULL DEFAULT 'asked'; ALTER TABLE idea ADD COLUMN post TEXT");
     // Whether a project takes in everybody, also people who join later: 1 yes, 0 no, empty while nobody has said so. See takesAll() in projects.js.
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('project') WHERE name = 'everyone'").get()) this.db.exec('ALTER TABLE project ADD COLUMN everyone INTEGER');
-    this.statements = new Map();
   }
 
   sql(text) {
