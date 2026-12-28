@@ -13,7 +13,7 @@ import { OfficeError, cleanLines } from './store.js';
 import { tidy } from './help.js';
 import { withHow } from './found.js';
 import { comesAfter, freedBy, inOrder } from './next.js';
-import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, setUpText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
+import { addedText, brief, cardButtons, catchUpText, checkText, clashHelp, folderHelp, folderHelpText, freedHelp, givenText, setUpText, notPassedText, ownReadText, passedText, planText, progressHelp, remindText, saidDoneText, twoProgramsText, unseenText, offerText, questionText, notAskedText, waitingText, takenText, testsWait } from './setup.js';
 
 export const GIVE_UP_AFTER = 20_000;
 const SLOW = new Set(['read', 'sort']); // jobs that Claude answers with text
@@ -341,16 +341,39 @@ export class Jobs {
   noWork(c) { return !watched(c.repo) || this.pulls?.on(c.project_id, c) === 'none'; }
   doneButtons(x) { return [["It's done", `finish:card:${x.id}`], ...(watched(x.repo) || this.projects.people(x.project_id).length < 2 ? [] : [['Ask a friend to check', `ready:card:${x.id}`]]), ['Not yet', `plan:change:${x.plan}`]]; }
   async finish(me, id) {
-    const { c } = this.projects.card(me, id), work = await this.workFor(id).catch(() => null);
+    const { c, p } = this.projects.card(me, id);
+    if (c.state === 'checking' && c.owner_id === me.id && !watched(p.repo)) return void this.projects.changeCard(me, id, { action: 'done' }, { own: true }); // friends can't see it here, so its owner may decide
+    const work = await this.workFor(id).catch(() => null);
     if (work && !work.merged) throw new OfficeError(`There is work for "${c.title}" on GitHub, so it goes the usual way. I ask you when it's ready.`);
     this.projects.changeCard(me, id, { action: 'finish' }, { own: true });
+  }
+
+  /** Work that was merged on GitHub itself, and not with a button here, is in. So its card is done, and nobody has to check it any more. */
+  mergedThere() {
+    for (const c of this.store.sql("SELECT c.* FROM card c JOIN project p ON p.id = c.project_id WHERE p.closed IS NULL AND c.state = 'checking' AND c.owner_id IS NOT NULL").all()) {
+      const newest = this.store.sql("SELECT number FROM pull WHERE card_id = ? AND state = 'done' ORDER BY id DESC LIMIT 1").get(c.id)?.number; // a card that was opened again has older work that was merged too
+      if (this.merging.has(c.id) || this.pulls?.on(c.project_id, c) !== 'merged' || !newest || this.pulls.numberOf(c.project_id, c.number) !== newest) continue;
+      try { this.projects.changeCard(this.store.member(c.owner_id), c.id, { action: 'merged' }, { merged: true }); } catch (error) { if (!(error instanceof OfficeError)) throw error; continue; } // they left the project
+      const me = this.ownerOf(c);
+      if (me) this.tell(me, `"${c.title}" was merged on GitHub, so its card is done now.`, undefined, { quiet: true });
+    }
+  }
+  /** The finished card that this plan's card was a part of, while the part itself hasn't started. Otherwise null. */
+  partOver(x) { return x.ok ? null : this.store.sql("SELECT w.number, w.title FROM help h JOIN card c ON c.id = h.part_id AND c.made = h.part_made JOIN card w ON w.id = h.card_id WHERE c.id = ? AND w.state IN ('checking', 'done')").get(x.card_id) ?? null; }
+  /** Such a part may not be needed any more. Whoever has it says so. */
+  notNeeded(me, id) {
+    const { c, p } = this.projects.card(me, id), x = this.store.sql('SELECT * FROM plan WHERE card_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1').get(id, me.id);
+    if (c.state !== 'doing' || c.owner_id !== me.id || !x || !this.partOver(x)) throw new OfficeError('This card has moved on, so I left it as it is.');
+    this.projects.changeCard(me, id, { action: 'remove' }, { own: true });
+    const maker = c.made_by !== null && c.made_by !== me.id ? this.store.member(c.made_by) : null;
+    if (maker?.telegram_id && maker.removed === null) this.tell(maker, `${me.name} says "${c.title}" in ${p.name} isn't needed any more, so it's off the Board.`, undefined, { quiet: true });
   }
 
   // ---- everything that waits for one person
   /** The cards of their projects that need something from them, by what they need. */
   mine(me) {
     const cards = this.store.sql('SELECT c.*, p.name AS project FROM card c JOIN project p ON p.id = c.project_id JOIN project_member m ON m.project_id = p.id WHERE p.closed IS NULL AND m.member_id = ? ORDER BY c.changed').all(me.id), project = (c) => this.store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id);
-    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], helps: this.help?.waitingFor(me) ?? [], releases: this.releases?.waitingFor(me) ?? [], live: this.notLive?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], empty: [], done: [], take: [] };
+    const need = { asks: this.store.sql("SELECT id, added AS changed FROM question WHERE member_id = ? AND state = 'open' ORDER BY id").all(me.id), ideas: this.ideas?.waitingFor(me) ?? [], helps: this.help?.waitingFor(me) ?? [], releases: this.releases?.waitingFor(me) ?? [], live: this.notLive?.waitingFor(me) ?? [], plans: [], give: [], merge: [], check: [], unseen: [], empty: [], done: [], take: [] };
     for (const c of cards) {
       const p = project(c), on = this.pulls?.on(c.project_id, c), yours = c.owner_id === me.id;
       if (c.state === 'doing' && yours) {
@@ -363,22 +386,24 @@ export class Jobs {
         if (['none', 'draft'].includes(on)) { if (yours || p.lead_id === me.id) need.empty.push({ ...c, lead: p.lead_id === me.id }); }
         else if (this.verdict(c) === 'clash') continue;
         else if (yours ? self === 'theirs' : false) need.merge.push(c);
-        else if (!yours && !self) need.check.push({ ...c, owner: this.projects.nameOf(c.owner_id) });
+        else if (yours && !watched(p.repo)) need.unseen.push(c);
+        else if (!yours && !self) need.check.push({ ...c, repo: p.repo, owner: this.projects.nameOf(c.owner_id) });
       } else if (c.state === 'done' && on === 'open' && this.mergerOf(p, c) === me.id) need.merge.push(c);
     }
-    const room = !cards.some((c) => c.owner_id === me.id && c.state === 'doing') && Object.entries(need).every(([what, x]) => what === 'live' || !x.length), mine = new Set(cards.map((c) => c.project_id));
+    const room = !cards.some((c) => c.owner_id === me.id && c.state === 'doing') && Object.entries(need).every(([what, x]) => ['live', 'unseen'].includes(what) || !x.length), mine = new Set(cards.map((c) => c.project_id));
     need.take = this.free().filter((c) => mine.has(c.project_id));
     need.help = room && !need.take.length ? this.help?.open(me) ?? [] : [];
     return need;
   }
-  /** The same as messages, each with its buttons. */
-  async asks(me) {
-    const need = this.mine(me), out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me)), ...need.helps.map((x) => this.help.askFor(this.help.row(x.id))), ...need.releases.map((p) => this.releases.ask(me, p)), ...need.live.map(() => [this.notLive.text()])];
+  /** The same as messages, each with its buttons. `need` is only a part of it for a reminder. */
+  async asks(me, need = this.mine(me)) {
+    const out = [...need.asks.map((x) => this.questionAsk(this.question(me, x.id))), ...need.plans.map((x) => this.planAsk(x)), ...need.ideas.slice(0, 5).map((i) => this.ideas.ask(i, me)), ...need.helps.map((x) => this.help.askFor(this.help.row(x.id))), ...need.releases.map((p) => this.releases.ask(me, p)), ...need.live.map(() => [this.notLive.text()])];
     for (const c of need.merge.slice(0, 5)) {
       const work = await this.workFor(c.id).catch(() => null), { p } = this.projects.card(me, c.id), unsure = c.owner_id === me.id && c.state === 'checking' && this.verdict(c) === 'unsure', button = this.mergeButton(me, p, c, work, unsure ? 'Merge it anyway' : 'Merge it');
       if (work && !work.merged) out.push([`"${c.title}" in ${c.project} is ready to be added.${unsure ? " Claude wasn't sure about it." : ''}\n${work.url}`, [...(button ? [button] : []), ...(c.state === 'checking' ? [['Not yet', `not-yet:card:${c.id}`]] : [])]]);
     }
     if (need.check.length) out.push([remindText(need.check), cardButtons(need.check, 'look')]);
+    if (need.unseen.length) out.push([unseenText(need.unseen), need.unseen.length > 1 ? cardButtons(need.unseen, 'finish') : [["It's done", `finish:card:${need.unseen[0].id}`], ['Not yet', `not-yet:card:${need.unseen[0].id}`]]]);
     for (const c of need.done) out.push([`${c.agent} says "${c.title}" in ${c.project} is done${watched(c.repo) ? ", and there's nothing on GitHub for it" : ''}.`, this.doneButtons(c)]);
     for (const c of need.empty) out.push([`"${c.title}" in ${c.project} waits for a check, but there's no finished work for it on GitHub.`, [['Not yet', `not-yet:card:${c.id}`], ...(c.lead && c.owner_id !== me.id ? [['Done anyway', `anyway:card:${c.id}`]] : [])]]);
     for (const c of need.give) out.push([`"${c.title}" in ${c.project} hasn't reached ${c.agent} yet.`, [this.button(me, 'card', c.id, c.agent)]]);
@@ -395,11 +420,13 @@ export class Jobs {
     for (const me of this.store.members()) {
       const key = `reminded:${me.id}`;
       if (!me.telegram_id || now - Number(this.store.setting(key) ?? 0) < 20 * hours) continue;
-      const need = this.mine(me), check = need.check.filter(old), own = [...need.asks, ...need.ideas, ...need.helps, ...need.releases, ...need.live, ...need.plans, ...need.merge, ...need.done, ...need.empty].filter(old).length;
-      if (!check.length && !own) continue;
+      const due = Object.fromEntries(Object.entries(this.mine(me)).map(([what, all]) => [what, ['give', 'take', 'help'].includes(what) ? [] : all.filter(old)]));
+      due.check = due.check.filter((c) => watched(c.repo)); // the rest can't be seen from here, so whoever made it is asked instead
+      const many = Object.values(due).flat().length;
+      if (!many) continue;
       this.store.setSetting(key, String(now));
-      if (own) this.tell(me, waitingText(own + check.length), [['Show me', 'waiting:all:0']]);
-      else this.tell(me, remindText(check), cardButtons(check, 'look'));
+      // A few things come with their own buttons at once. More than that would be a pile of messages.
+      this.asks(me, due).then((all) => (all.length > 3 ? this.tell(me, waitingText(many), [['Show me', 'waiting:all:0']]) : all.forEach((x) => this.tell(me, ...x)))).catch((error) => this.log(`Reminding ${me.name} failed: ${error.message}`));
     }
   }
 
@@ -426,7 +453,7 @@ export class Jobs {
     this.projects.tell(x.project);
     this.tell(me, ...this.planAsk({ ...x, text: said }));
   }
-  planAsk(x) { return [planText({ ...x, first: !x.ok }), [[x.ok ? 'Yes, go on' : 'OK, start', `plan:${markOf(x.text)}:${x.id}`], [x.ok ? 'Answer' : 'Change something', `plan:change:${x.id}`]]]; }
+  planAsk(x) { const over = this.partOver(x); return [planText({ ...x, first: !x.ok, over }), [[x.ok ? 'Yes, go on' : 'OK, start', `plan:${markOf(x.text)}:${x.id}`], [x.ok ? 'Answer' : 'Change something', `plan:change:${x.id}`], ...(over ? [['Not needed', `drop:card:${x.card_id}`]] : [])]]; }
   /** Passes on an OK, or something they wrote. Returns { going } or { why }, like the others. */
   reply(me, id, { ok = null, text = '' }) { // `ok` is the mark on the button, so it only counts for the text they were shown
     const x = this.plan(me, id);

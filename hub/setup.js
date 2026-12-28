@@ -135,8 +135,8 @@ export const mergeText = ({ title, work, button = false }) => (button ? `"${titl
   : `"${title}" is checked. To add it to the project, open this and press Merge pull request:\n${work.url}${TESTS[work.tests] ? `\n${TESTS[work.tests]}` : ''}`);
 
 /** Sent when it went straight to their agent. */
-export const planText = ({ agent, title, text, first }) => message(first
-  ? `${agent}'s plan for "${title}":\n\n${text}\n\nOK starts it. After that it does the whole card by itself, without asking you about each step, and I tell you when it's ready to check.`
+export const planText = ({ agent, title, text, first, over = null }) => message(first
+  ? `${agent}'s plan for "${title}":\n\n${text}\n\n${over ? `This is a part of card ${over.number}, "${over.title}", and that card is finished now. If nobody needs this part any more, tap Not needed.\n\n` : ''}OK starts it. After that it does the whole card by itself, without asking you about each step, and I tell you when it's ready to check.`
   : `${agent} needs you for "${title}":\n\n${text}`);
 export const passedText = ({ agent, title, ok, first }) => (ok ? (first ? `${agent} has your OK for "${title}" and is starting. I'll tell you if it needs you, and when it's ready to check.` : `${agent} has your yes for "${title}".`) : `${agent} has your answer about "${title}".`);
 export function notPassedText({ agent, title, ok, text, why, url }) {
@@ -258,6 +258,8 @@ export const whereText = ({ name, text, url = null }) => message(`${name} has an
 /** For whoever had the idea, if they're in that project. */
 export const onBoardText = ({ title, project, fresh }) => message(`Your idea is on the Board, in ${project}: ${title}${fresh ? '\n\nWant to start it? Then you lead it, and everyone in the office is in it.' : ''}`);
 export const remindText = (cards) => message(`${cards.length === 1 ? 'A card is' : `${cards.length} cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.owner ?? 'nobody'}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nTap one to see what it does and say if it looks good. One person checking each card is enough.`);
+/** To whoever made something that isn't on GitHub, while it waits for a check. */
+export const unseenText = (cards) => message(`${cards.length === 1 ? 'Your card is' : `${cards.length} of your cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nThe work isn't on GitHub, so friends only see it if you show it to them. You can decide this yourself. ${cards.length === 1 ? "If you're happy with it, tap It's done." : "Tap each one you're happy with, and it's done."}`);
 export const catchUpText = (cards) => `Your office program can now bring your agent's plans here. You have ${cards.length === 1 ? 'a card' : `${cards.length} cards`} from before that:\n\n${cards.map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title}`).join('\n')}\n\nIf your agent hasn't started, tap to get the plan. Then you can OK it from here.`;
 
 export const givenText = ({ project, title, agent, plans = false, watched = false }) => message(plans ? `I gave your card to ${agent}: ${title} (${project})\n\nThe plan comes here for your OK, usually in a few minutes. You don't have to open the app.` : `I gave your card to ${agent}: ${title} (${project})\n\nOpen Munder Difflin on your computer. ${agent} will show you a plan and wait for your OK. ${watched ? "When it's finished, your agent marks it ready on GitHub and I tell the others. There's nothing to tap here." : 'When it works, tap Ready to check.'}`);

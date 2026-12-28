@@ -276,12 +276,13 @@ export class Projects extends EventEmitter {
     } else if (action === 'done') {
       if (c.owner_id === me.id && this.people(p.id).length > 1 && !own) throw new OfficeError('Someone else has to check your work before it is done.');
       go('checking', "state = 'done', checked_by = ?", [me.id], moved); checked(true);
+    } else if (action === 'merged' && merged) { go('checking', "state = 'done', checked_by = NULL", [], moved); // on GitHub itself, so nobody here said that it was good
     } else if (action === 'finish' && own) { // work that leaves nothing on GitHub, such as trying something out
       if (c.owner_id !== me.id) throw new OfficeError('Only the person who has this card can say that.');
       go('doing', "state = 'done', checked_by = ?", [me.id], moved);
     } else if (action === 'reopen') { go('done', "state = 'todo', owner_id = NULL, agent = NULL, checked_by = NULL", [], moved);
     } else if (action === 'remove') {
-      if (!leads && c.made_by !== me.id) throw new OfficeError('Only the lead, or whoever made this card, can remove it.');
+      if (!leads && c.made_by !== me.id && !own) throw new OfficeError('Only the lead, or whoever made this card, can remove it.');
       this.store.sql('DELETE FROM card WHERE id = ?').run(id); this.store.sql('DELETE FROM progress WHERE card_id = ?').run(id);
       this.emit('dropped', id);
     } else throw new OfficeError("That isn't something a card can do.");

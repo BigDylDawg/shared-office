@@ -84,6 +84,7 @@ export function nextStep(c, { me, people, lead, cards, owner, plan, on, read = n
     if (self === 'reading') return say(yours ? 'Claude is reading it on your computer. Then the bot asks you.' : `Claude is reading it on ${owner}'s computer. Then ${owner} decides.`);
     if (self === 'theirs') return say(!yours ? `Waiting for ${owner} to merge it.` : read === 'good' ? 'Your turn: merge it in Telegram.' : "Your turn: Claude wasn't sure about it, so decide in Telegram.", yours);
     const checkers = people.filter((m) => m.id !== c.owner_id);
+    if (yours && loose && checkers.length) return say(`Your turn: say it's done if you're happy with it. Or wait for ${join(checkers.map((m) => m.name), 'or')} to check it.`, true);
     if (yours && canMerge && read === 'good') return say(`Your turn: merge it in Telegram.${checkers.length ? ` Or wait for ${join(checkers.map((m) => m.name), 'or')} to check it.` : ''}`, true);
     if (!checkers.length) return say('Your turn: check it.', true);
     if (!checkers.some((m) => m.id === me.id)) return say(`Waiting for ${join(checkers.map((m) => m.name), 'or')} to check it.`);

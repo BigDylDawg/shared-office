@@ -422,7 +422,7 @@ export class Bot {
     const note = (text) => this.telegram('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((error) => this.log(error.message));
     const settle = (content, buttons) => (message ? this.telegram('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...this.dress(content, buttons, { stacked: true }) }).catch((error) => this.log(error.message)) : null);
     if (what === 'setup') return this.onSetup(member, query, answer, id, note);
-    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help', 'release', 'rename', 'board'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
+    if (['send', 'ready', 'done', 'not-yet', 'pull', 'merge', 'plan', 'look', 'ask', 'take', 'finish', 'drop', 'anyway', 'waiting', 'reply', 'idea', 'ideas', 'start', 'help', 'release', 'rename', 'board'].includes(what) && message?.chat.id === query.from.id && Number.isSafeInteger(id)) return this.onWork(member, query, what, answer, id, note, settle);
     if (member.role !== 'admin' || !['join', 'remove'].includes(what) || !['yes', 'no'].includes(answer) || !Number.isSafeInteger(id)) return note("That button isn't yours.");
     if (what === 'join') return this.answerJoin(id, answer === 'yes', note, settle);
 
@@ -509,7 +509,8 @@ export class Bot {
         this.projects.changeCard(member, id, { action: 'take', agent });
         await note(agent ? `It's yours. ${agent} is getting it.` : "It's yours."); return keep((data) => data !== query.data);
       }
-      if (what === 'finish') { await this.jobs.finish(member, id); await note('Done.'); return keep(() => false); }
+      if (what === 'finish') { await this.jobs.finish(member, id); await note('Done.'); return keep((data) => data !== query.data && data.startsWith('finish:')); } // other cards in the same message
+      if (what === 'drop') { this.jobs.notNeeded(member, id); await note("It's off the Board."); return keep(() => false); }
       if (what === 'anyway') {
         if (this.projects.card(member, id).p.lead_id !== member.id) return note('Only the lead can do that.');
         this.projects.changeCard(member, id, { action: 'done' }); await note('Done.'); return keep(() => false);
