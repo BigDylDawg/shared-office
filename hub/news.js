@@ -131,6 +131,7 @@ export const NEWS = [
   { id: 22, items: ['/board now gives you a button for each of your projects. Tap one to see its cards, with no name to type.'] },
   { id: 23, items: ["On the Floor, click the board in the picture to see your projects' cards right there. Click a card to see how far it is. The full Board is still where you add and move cards."] },
   { id: 24, items: ['Cards get stuck less. When work is merged on GitHub, its card goes to Done by itself.', "If a project isn't on GitHub, whoever made the work can say it's done. The bot asks you, with a button.", 'The daily reminder now shows what is waiting, with its buttons, when it is only a few things.'] },
+  { id: 25, items: ["You can now read finished work that isn't on GitHub, such as a write-up. The bot sends it to whoever has the card first. One tap says it's done and shows it to the group."] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */

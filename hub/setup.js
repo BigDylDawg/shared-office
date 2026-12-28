@@ -120,9 +120,10 @@ export const testsWait = (work) => ({
 }[work.tests] ?? null);
 
 /** Sent to everyone else in the project when a card is ready to check. `work` is its pull request, if it was found. */
-export function checkText({ project, repo, title, owner, work }) {
+export function checkText({ project, repo, title, owner, work, made = null }) {
   const start = `${owner}'s card is ready to check in ${project}: ${title}\n\n`, end = 'One person checking is enough.';
   if (work?.draft) return message(start, `But ${owner}'s work is still marked as a draft on GitHub, so it isn't finished. There's nothing for you to check yet. Tap Not yet to put the card back, and I'll tell you when it's ready.\n${work.url}`);
+  if (!work && made) return message(start, `${made}\n\n`, end);
   if (!work) return message(start, repo ? `I couldn't find its pull request on GitHub, so ask ${owner} to show you. ` : '', end);
   const files = work.files.slice(0, 6).join(', ') + (work.files.length > 6 ? ` and ${work.files.length - 6} more` : '');
   return message(start, `What ${owner} says it does:\n${work.about ? `"${work.about.replace(/"/g, "'").replace(/\s*\n\s*/g, ' ')}"` : 'Nothing was written.'}\n\n${testsLine(work)}Files: ${files || 'none'}\nBy ${work.login} on GitHub: ${work.url}\n\nFor a second opinion, tap Have Claude read it. The answer comes here, and you don't have to open anything. ${end}`);
@@ -179,6 +180,15 @@ export const newCardsHelp = [
   "The app's own board is a different one, and my friends can't see it. Leave out what is on our Board already, and anything private.",
 ].join('\n\n');
 /** To an agent that says its new cards are on the Board, when none came. */
+/** To an agent whose finished work is only a file on its own computer. It has to stay under 1500 letters, like every answer to an agent. */
+export const askResultHelp = ({ number }) => [
+  `Card ${number} is finished, but the result is only on this computer. I can't read it on my phone, and my friends can't see it. So write the result itself in the file named below, as something to read in a chat. This is part of the same card, so you don't need a new plan or my OK.`,
+  'Start with "Result:" and put the text right after it, like this:',
+  'Result: Three ways to stop a wheel from slipping\n\n1. Gloves help the most. They cost about 15 dollars.',
+  "Keep all of it under 2800 letters. If the work is longer, keep what my friends want to know most, and say in the last line what you left out. Use everyday words and plain text, without tables. Say in words what a drawing shows. If it's something to use, say what it does and how to try it.",
+  "Only write what is in the finished work. My friends read this, so leave out folder names, passwords and anything private.",
+  'If there is nothing to read at all, write only this: Result: none',
+].join('\n');
 export const askCardsHelp = ({ number, done }) => [
   `${done ? `Card ${number} is closed, but` : `You say this card is done, but`} no new cards from it have reached our office's Board. That one is a web page you can't open. The app's own board is a different one, and my friends can't see it.`,
   "So give me the cards here, and the office makes them. Write them in the file named below, all at once, one under the other. After the first line of each, say in under 400 letters what you did, what happened and what should happen:",
@@ -260,6 +270,11 @@ export const onBoardText = ({ title, project, fresh }) => message(`Your idea is 
 export const remindText = (cards) => message(`${cards.length === 1 ? 'A card is' : `${cards.length} cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.owner ?? 'nobody'}, ${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nTap one to see what it does and say if it looks good. One person checking each card is enough.`);
 /** To whoever made something that isn't on GitHub, while it waits for a check. */
 export const unseenText = (cards) => message(`${cards.length === 1 ? 'Your card is' : `${cards.length} of your cards are`} waiting for a check:\n\n${cards.slice(0, 5).map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title} (${c.project})`).join('\n')}${cards.length > 5 ? `\nand ${cards.length - 5} more` : ''}\n\nThe work isn't on GitHub, so friends only see it if you show it to them. You can decide this yourself. ${cards.length === 1 ? "If you're happy with it, tap It's done." : "Tap each one you're happy with, and it's done."}`);
+/** Finished work that isn't on GitHub, for whoever has the card. Without `text` they have read it already. `who` is who would see it, or null. */
+export const resultText = ({ agent, title, project, text, who, state }) => message(text ? `${agent} finished "${title}" in ${project}. Here it is:\n\n${text}\n\n` : `"${title}" in ${project} is done. `,
+  state === 'done' ? `${text ? 'The card is done already. ' : ''}Do you want me to show it to ${who}?` : `${who ? `If you're happy with it, I can show it to ${who} right away. ` : "If you're happy with it, tap It's done. "}If something is missing, tap Not yet and tell ${agent} what.`);
+/** The same work, for everybody else. */
+export const shownText = ({ project, title, by, text, group }) => `Finished in ${project}: ${title}\nMade by ${by}\n\n${text}${group ? '\n\nDo you want something changed? Reply to this message.' : ''}`;
 export const catchUpText = (cards) => `Your office program can now bring your agent's plans here. You have ${cards.length === 1 ? 'a card' : `${cards.length} cards`} from before that:\n\n${cards.map((c, n) => `${cards.length > 1 ? `${n + 1}.` : '-'} ${c.title}`).join('\n')}\n\nIf your agent hasn't started, tap to get the plan. Then you can OK it from here.`;
 
 export const givenText = ({ project, title, agent, plans = false, watched = false }) => message(plans ? `I gave your card to ${agent}: ${title} (${project})\n\nThe plan comes here for your OK, usually in a few minutes. You don't have to open the app.` : `I gave your card to ${agent}: ${title} (${project})\n\nOpen Munder Difflin on your computer. ${agent} will show you a plan and wait for your OK. ${watched ? "When it's finished, your agent marks it ready on GitHub and I tell the others. There's nothing to tap here." : 'When it works, tap Ready to check.'}`);
