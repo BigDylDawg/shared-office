@@ -67,7 +67,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   projects.selfOf = (p, card) => jobs.selfOf(p, card);
   pulls.decides = (cardId) => { const c = store.sql('SELECT * FROM card WHERE id = ?').get(cardId); return Boolean(jobs.selfOf(store.sql('SELECT * FROM project WHERE id = ?').get(c.project_id), c)); };
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
-  pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
+  pulls.onLook = () => { jobs.mergedThere(); jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`)); };
   const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } jobs.setUps(); found.look(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
   const releasing = setInterval(() => { if (bot) releases.look().catch((error) => log(`Looking for new versions failed: ${error.message}`)); if (bot) newer.look().catch((error) => log(`Looking for a newer office failed: ${error.message}`)); }, 120_000); releasing.unref();
   const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();

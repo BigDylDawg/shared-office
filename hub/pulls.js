@@ -86,6 +86,8 @@ export class Pulls {
   }
   /** The version of a card's work that is waiting to be merged, or null. */
   version(projectId, number) { return this.found.get(projectId)?.cards.get(number)?.sha ?? null; }
+  /** The number of the pull request that was counted for a card at the last look, or null. */
+  numberOf(projectId, number) { return this.found.get(projectId)?.cards.get(number)?.pull ?? null; }
   merged(projectId, number) { this.found.get(projectId)?.cards.set(number, { ...this.found.get(projectId).cards.get(number), is: 'merged', sha: null }); }
   /** Where a card's work is on GitHub, and when it last changed there. */
   pageOf(projectId, c) {

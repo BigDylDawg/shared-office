@@ -29,7 +29,7 @@ test('whoever runs the office hears once what is finished but not live, with the
   assert.equal(m.text, "Finished work on the office isn't live yet:\n\n- The board opens on the Floor\n- Fix the order of messages\n\nIts tests passed. To put it live, paste this in a terminal on the computer you look after the office from:\ncd ~/code/office && ./manage deploy\nIt may ask for your key's passphrase. Until then, everybody has the version from before.");
   assert.deepEqual(m.entities.map((e) => m.text.slice(e.offset, e.offset + e.length)), ['cd ~/code/office && ./manage deploy']); const asked = o.g.asked.length; await o.later(MINUTE); assert.equal(o.g.asked.length, asked, 'GitHub is left alone in between'); await o.later(5 * HOUR); assert.equal((await o.about()).length, 1, 'once'); assert.equal((await o.about(20)).length, 0, 'nobody else');
   o.tg.write(o.tg.person(10, 'x'), '/waiting'); await until(async () => (await o.about()).length === 2); assert.ok(!(await o.texts(10)).some((x) => /Nothing is waiting/.test(x.text))); assert.deepEqual(o.jobs.mine(o.rob).live, []);
-  o.jobs.remind(); assert.match((await o.texts(10)).at(-1).text, /waiting/i, 'and it is in the daily reminder');
+  o.jobs.remind(); await new Promise((r) => setTimeout(r, 80)); assert.match((await o.texts(10)).at(-1).text, /^Finished work on the office isn't live yet:/, 'and it is in the daily reminder');
 });
 
 test('newer work soon after waits a few hours, and nothing is said about words, tests, or a version that was taken back', async (t) => {

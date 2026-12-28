@@ -200,6 +200,7 @@ export function makeServer({ store, floor, projects, jobs, publicUrl, behindProx
       if (body.action === 'start') { const started = projects.startFrom(me, body.id, { name: body.name }); return { projects: projects.view(me), started }; }
       if (body.action === 'help') { const { owner } = jobs.help.ask(me, body.id); return { projects: projects.view(me), owner }; }
       if (body.action === 'send') { const card = projects.card(me, body.id).c, sent = await jobs[card.state === 'checking' ? 'check' : 'card'](me, body.id, { pressed: true }); if (sent.why) onBlocked(me, sent.why); return { projects: projects.view(me), ...sent }; }
+      if (body.action === 'finish') { await jobs.finish(me, body.id); return { projects: projects.view(me) }; }
       const anyway = body.action === 'done' && body.anyway === true && projects.card(me, body.id).p.lead_id === me.id; // the lead can still say so, in case the hub can't see the work
       const good = body.action === 'done' && !anyway, wait = good ? await jobs.looksGood(me, body.id, /^[a-f0-9]{40}$/.test(body.version) ? body.version : null) : body.action === 'ready' ? await jobs.unfinished(me, body.id) : null;
       if (wait) throw new OfficeError(wait); // so nobody checks, or approves, something that isn't there
