@@ -4,6 +4,7 @@
   "private": true,
   "description": "A shared office for a group of friends and their AI agents: a small hub, a program for each computer, a live floor, a board and a Telegram bot.",
   "license": "MIT",
+  "repository": "https://github.com/BigDylDawg/shared-office",
   "type": "module",
   "engines": {
     "node": ">=24"

@@ -124,6 +124,7 @@ export const NEWS = [
     'A project that has everybody in it now adds people who join the office by itself. Whoever leads a project can change that on the Board, under Manage this project.',
   ] },
   { id: 22, items: ['/board now gives you a button for each of your projects. Tap one to see its cards, with no name to type.'] },
+  { id: 23, items: ["On the Floor, click the board in the picture to see your projects' cards right there. Click a card to see how far it is. The full Board is still where you add and move cards."] },
 ];
 
 /** What each version of the office program added, for people who have an older one. Only what they'll notice. */

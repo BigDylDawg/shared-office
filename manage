@@ -86,6 +86,8 @@ went_live() {
   if [ "$1" = back ]; then sed -i.part '$d' .deployed && rm -f .deployed.part
   elif [ "$(tail -1 .deployed 2>/dev/null | cut -d' ' -f1)" != "$version" ]; then printf '%s %s\n' "$version" "$(date -u +%FT%TZ)" >> .deployed; fi
 }
+# Where this folder is, so the bot can say exactly what to run next time. Only a plain path, and without your account's name.
+here() { { case "$PWD" in "$HOME"/*) printf '~%s\n' "${PWD#"$HOME"}" ;; *) printf '%s\n' "$PWD" ;; esac; } | grep -xE '[~A-Za-z0-9_./-]+' || true; }
 # shellcheck disable=SC2086
 pack() { if [ -n "$version" ]; then git archive --format=tar.gz "$version" $parts; else tar -cz $parts; fi; }
 # On the server, the old code goes first, so files that were removed don't stay behind. Only once the new code is all there, and never .env or the data.
@@ -198,7 +200,7 @@ case "$command" in
     which=newest; if [ "${1:-}" = back ]; then which=back; shift; fi
     pick_server "$@"
     if [ "$which" = back ]; then pick_version_before; else pick_version; fi
-    pack | remote "$server" "$unpack && ./manage up && ./manage check" || fail "The update didn't finish. The lines above should say why."
+    pack | remote "$server" "$unpack && echo '$(here)' > hub/from.txt && ./manage up && ./manage check" || fail "The update didn't finish. The lines above should say why."
     keep_server; went_live "$which"
     if [ "$which" = back ]; then say "The version from before is live again."; else say "The server is up to date."; fi ;;
   send)
