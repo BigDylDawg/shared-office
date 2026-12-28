@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { OfficeError, WINGS, cleanName } from './store.js';
 import { boardText } from './projects.js';
-import { NEWS, newsMessage, outdatedMessage } from './news.js';
+import { NEWS, cardNews, newsMessage, outdatedMessage } from './news.js';
 import { LOOKING } from './ideas.js';
 import { olderThan } from './jobs.js';
 import { VERSION } from '../link/office.mjs';
@@ -52,8 +52,8 @@ export function statusText(floor) {
 }
 
 export class Bot {
-  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, ideas = null, news = NEWS, program = VERSION, log = () => {} }) {
-    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, ideas, news, program, log });
+  constructor({ store, floor, projects, telegram, publicUrl, floorLink, username, jobs = null, pulls = null, ideas = null, news = NEWS, fromCards = cardNews(), program = VERSION, log = () => {} }) {
+    Object.assign(this, { store, floor, projects, telegram, publicUrl, floorLink, username, jobs, pulls, ideas, news, fromCards, program, log });
   }
 
   groupId() { const id = this.store.setting('telegram_group'); return id === null ? null : Number(id); }
@@ -73,9 +73,10 @@ export class Bot {
 
   // ---- news. It goes out by itself when the hub starts, once. Whoever runs the office gets it too, and sees who else did.
   async sendNews() {
-    const done = Number(this.store.setting('news_done') ?? 0), fresh = this.news.filter((e) => e.id > done), told = [], missed = [];
+    const done = Number(this.store.setting('news_done') ?? 0), listed = this.news.filter((e) => e.id > done), before = JSON.parse(this.store.setting('news_cards') ?? '[]'), cards = this.fromCards.filter((e) => !before.includes(e.file)), fresh = [...listed, ...cards], told = [], missed = [];
     if (!fresh.length) return;
-    this.store.setSetting('news_done', fresh.at(-1).id); // first, so a restart half way can't send it twice
+    if (listed.length) this.store.setSetting('news_done', listed.at(-1).id); // first, so a restart half way can't send it twice
+    if (cards.length) this.store.setSetting('news_cards', JSON.stringify([...before, ...cards.map((e) => e.file)]));
     const people = this.store.members().filter((m) => m.telegram_id);
     for (const m of people.filter((x) => x.role !== 'admin')) (await this.trySay(m.telegram_id, newsMessage(fresh, this.publicUrl)) ? told : missed).push(m.name);
     if (!told.length && !missed.length) return; // nobody else is in yet, and new people start up to date

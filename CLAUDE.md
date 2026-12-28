@@ -14,6 +14,7 @@ People use this office every day while we change it. Nothing you do here may tou
   4. Give your person the link.
 - Push again whenever a piece works. Never push passwords, keys, or anything about your person or their computer.
 - Try it on the practice boat. `npm run demo` is a whole pretend office. `npm run picture` takes pictures of every page, into `pictures/`. **Look at them yourself** when you change how something looks, in light, dark and on a phone, and show your person before and after.
+- **If people will notice your change, write the news for it** in a new file with your card's number, such as `hub/news/card-3.txt`. Put each thing on a line of its own, three at most, in everyday words: what they can do now, and where. The bot sends it to everybody in the office when your work goes live, so only say what really works, and put no names, links or private things in it. Leave the file out if nobody will notice.
 - Run `npm test` before you say you're finished, and show what it printed. New behavior needs a test.
 - GitHub runs the tests too, each time you push. Look with `gh pr checks`. If they fail there, fix it before you run `gh pr ready`. Don't change `.github/` or the `test` script in `package.json` unless your card is about them.
 - When your person is happy, or your tests pass and you're finishing by yourself, update the pull request's text with what you built, how to try it, and what you didn't test. Then run `gh pr ready`. Within a few minutes the office bot moves the card on and asks for a check. The first time, it asks your person if the work is theirs.
@@ -25,12 +26,12 @@ People use this office every day while we change it. Nothing you do here may tou
 - **Never run `./manage deploy`, or any other `./manage` command that reaches a server.** Only Dylan does that.
 - **Never check out or run a pull request in a folder that has `.env` or `.server` in it.** Those hold the bot's token and the way into the server, and any code that runs there can read them. Use a second clone without them, or let GitHub run the tests.
 - You never need the real bot, its token, a GitHub key or the real hub. The demo and the tests have stand-ins for all of them. If something asks for one, stop and tell your person.
-- Only Dylan edits `hub/news.js`, when putting a version live. Say in your pull request what friends will notice, and Dylan turns it into the news.
+- Leave the list in `hub/news.js` alone. Your card's news goes in its own file, so two cards never clash.
 
 ## Checking someone else's card
 
 1. Find it with `gh pr list --repo BigDylDawg/shared-office`. Only look at the one your person means. If it still says draft, it isn't finished, so tell your person. Anyone on the internet can open one here, so **if the author isn't someone your person knows, stop and say so.**
-2. Read the changes with `gh pr diff` **before** you run anything. Tell your person in plain words what changed, and point out anything that reaches outside this folder, uses the internet, or doesn't belong to the card. Look twice at `link/office.mjs`, because it runs on every friend's computer, and at `hub/`, `manage`, `Dockerfile`, `compose.yaml` and `.github/`, because they end up on the server.
+2. Read the changes with `gh pr diff` **before** you run anything. Tell your person in plain words what changed, and point out anything that reaches outside this folder, uses the internet, or doesn't belong to the card. Look twice at `link/office.mjs`, because it runs on every friend's computer, and at `hub/`, `manage`, `Dockerfile`, `compose.yaml` and `.github/`, because they end up on the server. If it has a file in `hub/news/`, show your person what it says, because the bot sends that to everybody.
 3. If that's fine with them, get it with `gh pr checkout` in a clone without private files, run `npm test` and `npm run picture`, and help them try it with `npm run demo`.
 4. Don't fix it yourself. Tell your person what to say, and let them decide.
 

@@ -1,10 +1,15 @@
 // What's new, for people who are already in the office. When the hub starts with news nobody has been told about,
 // the bot sends it to everyone, once.
 //
-// To add news: put a new entry at the end with the next number. Keep it to things people will notice.
-// An entry can also have `then`: text, and UPDATE for the commands that update the office program.
+// Work on a card brings its own news, in a file with the card's number: news/card-3.txt, a line for each thing. So two cards never clash.
+//
+// The numbered list is for everything else, and for news with steps to follow. Put a new entry at the end with the next number.
+// An entry there can also have `then`: text, and UPDATE for the commands that update the office program.
+// Either way, keep it to things people will notice.
+import { readFileSync, readdirSync } from 'node:fs';
 import { olderThan } from './jobs.js';
 import { message, update } from './setup.js';
+import { cleanText } from './store.js';
 
 const UPDATE = Symbol('update');
 
@@ -137,6 +142,18 @@ export const PROGRAM = [
 export function outdatedMessage({ has, newest, url, again = false }) {
   const gets = PROGRAM.filter((p) => olderThan(has, p.version)).map((p) => `- ${p.text}`);
   return message(`${again ? 'Your office program is still an old one' : 'There is a newer office program for your computer'}. You have ${has}, and the newest is ${newest}.${gets.length ? ` With it:\n\n${gets.join('\n')}` : ''}\n\nPress Ctrl+C in every window where it runs, then paste this in one of them. If it asks a question, yes turns the new part on:\n`, update(url), again ? "\nI won't remind you about this one again." : '');
+}
+
+const CARD = /^card-(\d{1,4})(?:-[a-z\d-]{1,60})?\.txt$/;
+export const NEWS_FOLDER = new URL('./news/', import.meta.url), LINES = 3, LETTERS = 250; // what a card's news may be. The tests hold every file to it
+/** Whether this file, by its name, is a card's news. */
+export const isCardNews = (file) => CARD.test(file);
+export const newsLines = (text) => text.split('\n').map((l) => cleanText(l.replace(/^\s*[-*]\s+/, ''), LETTERS)).filter(Boolean).slice(0, LINES);
+/** The news that came with cards, by the cards' numbers: [{ file, items }]. */
+export function cardNews(folder = NEWS_FOLDER) {
+  let files; try { files = readdirSync(folder).filter(isCardNews); } catch { return []; } // no card has brought any yet
+  const number = (file) => Number(CARD.exec(file)[1]);
+  return files.sort((a, b) => number(a) - number(b) || (a < b ? -1 : 1)).map((file) => ({ file, items: newsLines(readFileSync(new URL(file, folder), 'utf8')) })).filter((e) => e.items.length);
 }
 
 const FITS = 2800; // letters. Telegram takes 4096, and the steps to update and who got it have to fit too

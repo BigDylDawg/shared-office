@@ -1,7 +1,7 @@
 // Finished work on the office itself that isn't live yet. With stand-ins for GitHub and Telegram.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergedIn } from '../hub/newer.js';
+import { mergedIn, newsIn } from '../hub/newer.js';
 import { TOKEN, testHub, until } from './helpers.js';
 import { fakeTelegram } from './fake-telegram.js';
 
@@ -15,7 +15,7 @@ async function office(t, more = {}) {
     if (!url.startsWith('https://api.github.com/repos/Someone/office/')) return { ok: false, status: 404 }; g.asked.push(url.slice(44)); if (g.down) return { ok: false, status: 500 };
     if (url.endsWith('/branches/main')) return ok({ commit: { sha: g.sha, commit: { committer: { date: new Date(g.at).toISOString() } } } });
     if (url.includes('/actions/runs?')) return ok({ workflow_runs: g.tests ? [{ id: 1, workflow_id: 1, status: g.tests === 'running' ? 'in_progress' : 'completed', conclusion: g.tests === 'running' ? null : g.tests, event: 'push', head_sha: g.sha }] : [] });
-    return url.endsWith(`/compare/${LIVE}...${g.sha}`) ? ok({ ahead_by: g.ahead, commits: g.commits, files: g.files.map((filename) => ({ filename })) }) : { ok: false, status: 404 };
+    return url.endsWith(`/compare/${LIVE}...${g.sha}`) ? ok({ ahead_by: g.ahead, commits: g.commits, files: g.files.map((f) => (typeof f === 'string' ? { filename: f } : f)) }) : { ok: false, status: 404 };
   };
   const tg = await fakeTelegram(t), { hub, logs } = await testHub(t, { token: TOKEN, telegramBase: tg.base, get, commit: LIVE, repo: 'https://github.com/Someone/office', folder: '~/code/office', ...more }); await until(() => logs.some((l) => /listening/.test(l)));
   const { store, newer, jobs } = hub; store.now = () => now; const dylan = store.addMember({ name: 'Dylan', telegramId: 10, role: 'admin' }), rob = store.addMember({ name: 'Rob', telegramId: 20 });
@@ -45,6 +45,12 @@ test('failing tests are said too, until they pass, and an unknown version asks G
   o.g.tests = 'success'; await o.later(4 * HOUR); assert.match((await o.about()).at(-1).text, /^Finished work/); o.g.down = true; await o.later(HOUR); assert.equal((await o.about()).length, 2);
   const p = await office(t, { commit: '$Format:%H$' }); await p.later(20 * MINUTE); assert.deepEqual(p.g.asked, []);
   const q = await office(t, { folder: null }); await q.later(20 * MINUTE); assert.match((await q.about())[0].text, /\ncd shared-office && \.\/manage deploy\n/);
+});
+
+test('whoever puts it live sees the news that everybody will get', async (t) => {
+  const file = (filename, patch, status = 'added') => ({ filename, patch, status }), files = [file('hub/news/card-3.txt', '@@ -0,0 +1,2 @@\n+Plants grow on the Floor.\n+Click one to water it.'), file('hub/news/card-1.txt', '@@ -1 +1 @@\n-Old\n+Corrected', 'modified'), file('hub/news/notes.md', '+No'), file('hub/bot.js', '+const x = 1;'), {}, null];
+  assert.deepEqual(newsIn(files), ['Plants grow on the Floor.', 'Click one to water it.']);
+  const o = await office(t); o.g.files = files.slice(0, 1); await o.later(20 * MINUTE); assert.match((await o.about())[0].text, /\n\nIts tests passed\. When it's live, I send everybody this news:\n\n- Plants grow on the Floor\.\n- Click one to water it\.\n\nTo put it live, paste this in a terminal/);
 });
 
 test('a version that goes live is finished with, and titles come from the pull requests', async (t) => {
