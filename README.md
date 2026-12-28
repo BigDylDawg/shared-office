@@ -60,6 +60,7 @@ Change something, then look at it with `npm run picture floor`. `SCALE=2 npm run
 | `hub/ideas.js` | Ideas from the group, how each one finds its project, and how it becomes a card |
 | `hub/projects.js`, `hub/next.js` | Projects and cards, and the line on each card that says what happens next |
 | `hub/found.js`, `hub/help.js`, `hub/release.js` | New cards that agents write, offering help when every card is taken, and asking when a new version can go out |
+| `hub/newer.js`, `hub/version.js` | Saying when finished work on the office itself isn't live yet, and which version is running |
 | `hub/jobs.js`, `hub/pulls.js` | What goes to someone's agent or chat, and what the hub sees and merges on GitHub |
 | `hub/server.js`, `hub/floor.js`, `hub/store.js` | The web side, who is online, and the data |
 | `link/office.mjs` | The office program. One file that each friend runs beside their app. It has to work on Node 20 |

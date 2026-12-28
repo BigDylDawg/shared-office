@@ -7,6 +7,7 @@ import { Projects } from './projects.js';
 import { makeServer } from './server.js';
 import { Found } from './found.js';
 import { Help } from './help.js';
+import { Newer } from './newer.js';
 import { Releases } from './release.js';
 import { Ideas } from './ideas.js';
 import { Jobs } from './jobs.js';
@@ -58,6 +59,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   projects.helpable = (me) => help.open(me);
   const found = jobs.found = new Found({ store, projects, jobs, tell, log });
   const releases = jobs.releases = new Releases({ store, projects, pulls, tell, post: async (text) => bot?.sayToGroup(text) ?? false, log });
+  const newer = jobs.notLive = new Newer({ store, pulls, tell, log, commit: settings.commit, repo: settings.repo, folder: settings.folder }); // only the tests set these
   projects.onGitHub = (projectId, card) => pulls.on(projectId, card);
   projects.workOf = (projectId, card) => pulls.pageOf(projectId, card);
   projects.readingOf = (card) => jobs.verdict(card);
@@ -67,7 +69,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   projects.mergerOf = (p, card) => jobs.mergerOf(p, card);
   pulls.onLook = () => jobs.ownCards().catch((error) => log(`Reading someone's own cards failed: ${error.message}`));
   const freeing = setInterval(() => { try { jobs.freed(); if (bot) { jobs.offerCards(); help.offer(); help.look(); } jobs.setUps(); found.look(); jobs.saidDone(); ideas.look(); } catch (error) { log(`Telling agents they can start failed: ${error.message}`); } }, 15_000); freeing.unref();
-  const releasing = setInterval(() => { if (bot) releases.look().catch((error) => log(`Looking for new versions failed: ${error.message}`)); }, 120_000); releasing.unref();
+  const releasing = setInterval(() => { if (bot) releases.look().catch((error) => log(`Looking for new versions failed: ${error.message}`)); if (bot) newer.look().catch((error) => log(`Looking for a newer office failed: ${error.message}`)); }, 120_000); releasing.unref();
   const reminders = setInterval(() => { try { jobs.remind(); } catch (error) { log(`Reminders failed: ${error.message}`); } bot?.tellOutdated().catch((error) => log(`Reminders failed: ${error.message}`)); }, 10 * 60_000); reminders.unref();
   const web = makeServer({ store, floor, projects, jobs, publicUrl: settings.publicUrl, behindProxy: settings.behindProxy, log, onJoined: (m, { first }) => { bot?.sayToGroup(`${m.name}'s wing is open.`); if (first) jobs.firstTime(m); }, onBlocked: (m, why) => tell(m, whyText(why, settings.publicUrl)) });
   try {
@@ -138,7 +140,7 @@ export async function startHub(settings, { log = console.log } = {}) {
   } else log('No Telegram token is set, so the bot is off.');
 
   return {
-    tellCutNames: () => bot?.tellCutNames(), store, floor, projects, jobs, pulls, ideas, help, releases, backups, floorLink: web.floorLink, port: web.server.address().port,
+    tellCutNames: () => bot?.tellCutNames(), store, floor, projects, jobs, pulls, ideas, help, releases, newer, backups, floorLink: web.floorLink, port: web.server.address().port,
     async stop() {
       stopping.abort();
       backups.stop();

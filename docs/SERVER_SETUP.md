@@ -197,7 +197,7 @@ Before each update the server also saves `data/before-update.db`, in the `shared
 
 | To do this | Run |
 | --- | --- |
-| Update to new code | `./manage deploy` on your computer. It sends the code, restarts the hub and checks it. The first time, add `ubuntu@` and the server's address. In a git clone it sends the newest version on GitHub's `main`, and only if its tests passed there. It asks with GitHub's own tool, `gh`. What is in your folder doesn't matter |
+| Update to new code | `./manage deploy` on your computer. The bot tells you when there is something new, with the whole command. It sends the code, restarts the hub and checks it. The first time, add `ubuntu@` and the server's address. In a git clone it sends the newest version on GitHub's `main`, and only if its tests passed there. It asks with GitHub's own tool, `gh`. What is in your folder doesn't matter |
 | Go back to the version from before | `./manage deploy back` on your computer. If a new version doesn't start at all, the server goes back by itself |
 | Not type your key's passphrase on every update | `./manage unlock` on your computer. It keeps the key in memory for 8 hours, for this server only. Until then, anything running under your account there can use it. `./manage lock` ends it early |
 | Get Node and system fixes, about once a month | `sudo apt update && sudo apt upgrade -y`, then `./manage up` |

@@ -58,7 +58,7 @@ test('unlocking is for one server and a limited time, and saves nothing', { skip
 function clone(t, more) {
   const c = computers(t, more), { mine } = c, bin = join(mine, '..', 'bin'), hub = join(mine, '..', 'hub.git'), says = join(mine, '..', 'says');
   const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: mine, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: join(mine, '..'), GIT_CONFIG_NOSYSTEM: '1' } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  spawnSync('git', ['init', '-q', '--bare', hub]); cpSync(join(ROOT, '.gitignore'), join(mine, '.gitignore')); git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', hub);
+  spawnSync('git', ['init', '-q', '--bare', hub]); for (const f of ['.gitignore', '.gitattributes']) cpSync(join(ROOT, f), join(mine, f)); git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', hub);
   const save = (title, change) => { change?.(); git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', title); git('push', '-q', 'origin', 'HEAD:main'); return git('rev-parse', 'HEAD'); }, tests = (word) => writeFileSync(says, word);
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\necho "gh $*" >> ${join(mine, '..', 'log')}\ncat ${says}\n`); chmodSync(join(bin, 'gh'), 0o755); tests('success');
   return { ...c, git, save, tests, file: (path) => join(mine, path), live: (path) => join(c.server, path), SERVER: 'ubuntu@203.0.113.7' };
@@ -71,7 +71,8 @@ test('in a clone, what goes live is the newest merged version whose tests passed
   assert.ok(existsSync(o.live('hub/old.js'))); assert.ok(!existsSync(o.live('hub/stray.js'))); assert.notEqual(readFileSync(o.live('hub/main.js'), 'utf8'), 'broken'); assert.match(readFileSync(o.live('.env'), 'utf8'), /servers-own/); assert.ok(!existsSync(o.live('.new')));
   o.git('checkout', '-q', '-f', 'main'); rmSync(o.file('hub/stray.js')); writeFileSync(o.live('mine.txt'), 'kept'); const two = o.save('Two', () => rmSync(o.file('hub/old.js'))); assert.equal(o.manage('deploy').code, 0); assert.ok(!existsSync(o.live('hub/old.js')), 'a file that is gone from the project is gone there too'); assert.ok(existsSync(o.live('mine.txt')));
   assert.deepEqual(readFileSync(o.file('.deployed'), 'utf8').trim().split('\n').map((l) => l.split(' ')[0]), [one, two]); o.manage('deploy'); assert.equal(readFileSync(o.file('.deployed'), 'utf8').trim().split('\n').length, 2, 'the same one twice is one step');
-  o.tests('failure'); const back = o.manage('deploy', 'back'); assert.equal(back.code, 0, back.out); assert.match(back.out, /Going back to \w+, "One"[\s\S]*from before is live again/); assert.ok(existsSync(o.live('hub/old.js'))); assert.match(o.manage('deploy', 'back').out, /don't know of a version from before/);
+  assert.match(readFileSync(o.live('hub/version.js'), 'utf8'), new RegExp(`COMMIT = '${two}'`), 'the server knows which version it has'); assert.match(readFileSync(o.file('hub/version.js'), 'utf8'), /\$Format:%H\$/); assert.equal(readFileSync(o.live('hub/from.txt'), 'utf8'), '~/mine\n');
+  o.tests('failure'); const back = o.manage('deploy', 'back'); assert.equal(back.code, 0, back.out); assert.match(readFileSync(o.live('hub/version.js'), 'utf8'), new RegExp(one)); assert.match(back.out, /Going back to \w+, "One"[\s\S]*from before is live again/); assert.ok(existsSync(o.live('hub/old.js'))); assert.match(o.manage('deploy', 'back').out, /don't know of a version from before/);
 });
 
 test("a changed program for friends' computers needs a new number, and without GitHub's tool nothing is sent", { skip: process.platform === 'win32' }, (t) => {
