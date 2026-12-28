@@ -220,7 +220,7 @@ export const releaseFailedText = ({ project, how, url }) => message(`I couldn't 
 export const testsBrokenText = ({ project, url }) => message(`The newest version of ${project} isn't ready to release, because its tests fail on GitHub. I ask you about releasing it when they pass.\n${url}`);
 
 /** For whoever runs the office: work on the office itself that is finished, but only on GitHub. */
-export const notLiveText = ({ folder, ...s }) => message(`Finished work on the office isn't live yet:\n\n${itemList(s)}\n\nIts tests passed. To put it live, paste this in a terminal on the computer you look after the office from:\n`, run(`cd ${folder ?? 'shared-office'} && ./manage deploy`), "\nIt may ask for your key's passphrase. Until then, everybody has the version from before.");
+export const notLiveText = ({ folder, news = [], ...s }) => message(`Finished work on the office isn't live yet:\n\n${itemList(s)}\n\nIts tests passed. ${news.length ? `When it's live, I send everybody this news:\n\n${news.map((n) => `- ${n}`).join('\n')}\n\n` : ''}To put it live, paste this in a terminal on the computer you look after the office from:\n`, run(`cd ${folder ?? 'shared-office'} && ./manage deploy`), "\nIt may ask for your key's passphrase. Until then, everybody has the version from before.");
 export const newerBrokenText = ({ url }) => message(`Newer work on the office can't go live yet, because its tests fail on GitHub:\n${url}`);
 
 // ---- helping with a card somebody else has, when there is no free one

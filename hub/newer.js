@@ -8,6 +8,7 @@
 //   - A version that was live before and was taken back on purpose isn't brought up again.
 //   - It only reads what is public. Nothing here can put anything live.
 import { readFileSync } from 'node:fs';
+import { isCardNews, newsLines } from './news.js';
 import { REPO } from './pulls.js';
 import { newerBrokenText, notLiveText } from './setup.js';
 import { cleanText } from './store.js';
@@ -28,6 +29,12 @@ export function mergedIn(commits) {
     .map((title) => cleanText(title.replace(/^card\s+#?\d{1,4}\s*[:.-]?\s*/i, ''), 100)).filter(Boolean);
 }
 
+/** The news it brings, so whoever puts it live sees what everybody will be told. GitHub shows a new file as lines that start with a plus. */
+export function newsIn(files) {
+  return files.filter((f) => /^hub\/news\//.test(f?.filename) && isCardNews(f.filename.slice(9)) && f.status === 'added')
+    .flatMap((f) => newsLines(String(f.patch ?? '').split('\n').filter((l) => l.startsWith('+')).map((l) => l.slice(1)).join('\n')));
+}
+
 export class Newer {
   constructor({ store, pulls, tell, commit = COMMIT, repo = ownRepo(), folder = lastFolder(), log = () => {} }) {
     Object.assign(this, { store, pulls, tell, repo, folder, log, commit: SHA.test(commit) ? commit : null, looked: -Infinity, looking: false, nothing: null });
@@ -35,7 +42,7 @@ export class Newer {
     if (this.been().includes(this.state().sha)) this.keep({});
   }
   been() { return JSON.parse(this.store.setting('been_live') ?? '[]'); }
-  /** The newest version that isn't live: { sha, at, items, count, broken, told }. `told` is when somebody last heard, about any version. */
+  /** The newest version that isn't live: { sha, at, items, count, news, broken, told }. `told` is when somebody last heard, about any version. */
   state() { return JSON.parse(this.store.setting('not_live') ?? '{}'); }
   keep(state) { this.store.setSetting('not_live', JSON.stringify(state)); }
 
@@ -56,7 +63,7 @@ export class Newer {
     const more = await this.pulls.read(`${repo}/compare/${this.commit}...${sha}`);
     if (!more) return;
     if (!(more.ahead_by > 0) || !(more.files ?? []).some((f) => RUNS.test(f?.filename))) { this.nothing = sha; return; } // only words or tests changed
-    this.keep({ sha, at: now, items: mergedIn(more.commits ?? []).slice(-30), count: more.ahead_by, broken: tests === 'failed', told: s.told, said: false });
+    this.keep({ sha, at: now, items: mergedIn(more.commits ?? []).slice(-30), count: more.ahead_by, news: newsIn(more.files ?? []).slice(0, 10), broken: tests === 'failed', told: s.told, said: false });
     this.log('Finished work on the office is not live yet.');
   }
   say(now) {

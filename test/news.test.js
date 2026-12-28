@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TOKEN, testHub, until } from './helpers.js';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { TOKEN, tempFolder, testHub, until } from './helpers.js';
 import { fakeTelegram } from './fake-telegram.js';
 import { Bot } from '../hub/bot.js';
-import { NEWS, PROGRAM, newsMessage } from '../hub/news.js';
+import { LETTERS, LINES, NEWS, NEWS_FOLDER, PROGRAM, cardNews, isCardNews, newsMessage } from '../hub/news.js';
 import { VERSION } from '../link/office.mjs';
 
 const newsText = (entries) => newsMessage(entries).text;
@@ -14,9 +17,9 @@ async function office(t, people = true) {
   await until(() => hub.pulls.timer);
   hub.store.addMember({ name: 'Dylan', role: 'admin', telegramId: 10 });
   if (people) { hub.store.addMember({ name: 'Rob', telegramId: 20 }); hub.store.addMember({ name: 'Brendan', telegramId: 30 }); hub.store.addMember({ name: 'Peter' }); }
-  await tg.settled(); hub.store.setSetting('news_done', null); hub.store.setSetting('news_shown', null); tg.calls.length = 0;
+  await tg.settled(); hub.store.setSetting('news_done', null); hub.store.setSetting('news_cards', null); tg.calls.length = 0;
   const lost = new Set(), telegram = async (method, params) => { if (lost.has(params.chat_id)) throw new Error('blocked'); return (await (await fetch(`${tg.base}/bot${TOKEN}/${method}`, { method: 'POST', body: JSON.stringify(params) })).json()).result; };
-  const start = (news) => new Bot({ store: hub.store, floor: hub.floor, projects: hub.projects, telegram, publicUrl: 'http://127.0.0.1', username: 'TestOfficeBot', news });
+  const start = (news, fromCards = []) => new Bot({ store: hub.store, floor: hub.floor, projects: hub.projects, telegram, publicUrl: 'http://127.0.0.1', username: 'TestOfficeBot', news, fromCards });
   return { tg, hub, start, lost };
 }
 
@@ -30,6 +33,21 @@ test('news goes to everyone by itself, once, and Dylan sees who got it', async (
 
 test('with nobody else in the office nothing is sent, and newcomers start up to date', async (t) => {
   const { tg, hub, start } = await office(t, false); await start(TWO).sendNews(); hub.store.addMember({ name: 'Rob', telegramId: 20 }); await start(TWO).sendNews(); assert.equal(tg.said(10).length + tg.said(20).length, 0);
+});
+
+test('a card brings its own news, which goes out once, also when a card with a lower number comes later', async (t) => {
+  const { tg, start } = await office(t), dir = tempFolder(t), folder = pathToFileURL(`${dir}/`), write = (file, text) => writeFileSync(join(dir, file), text), send = (news = []) => start(news, cardNews(folder)).sendNews();
+  assert.deepEqual(cardNews(new URL('./nothing/', folder)), [], 'no folder yet'); write('card-10-plants.txt', '- Plants grow.\n\n  * They need  water. \n'); write('card-9.txt', 'The clock works.'); write('card-11.txt', '\n'); write('README.md', 'Not news.'); write('.card-3.txt.swp', 'x');
+  assert.deepEqual(cardNews(folder), [{ file: 'card-9.txt', items: ['The clock works.'] }, { file: 'card-10-plants.txt', items: ['Plants grow.', 'They need water.'] }]);
+  await send(TWO); await send(TWO); assert.deepEqual(tg.said(20), ['New in the office:\n\n- One thing.\n- Another thing.\n- The clock works.\n- Plants grow.\n- They need water.']); assert.match(tg.said(10)[0], /^I sent this to Rob, Brendan\./);
+  write('card-2.txt', 'The door opens.'); await send(TWO); await send(TWO); assert.deepEqual(tg.said(20).slice(1), ['New in the office:\n\n- The door opens.']); await send([...TWO, { id: 3, items: ['Third.'] }]); assert.deepEqual(tg.said(20).slice(2), ['New in the office:\n\n- Third.']);
+});
+
+test(`every card's news file has a name the bot knows, and at most ${LINES} short lines`, () => {
+  for (const file of existsSync(NEWS_FOLDER) ? readdirSync(NEWS_FOLDER) : []) {
+    assert.ok(isCardNews(file), `hub/news/${file} has to be called after its card, such as card-3.txt`); const lines = readFileSync(new URL(file, NEWS_FOLDER), 'utf8').split('\n').filter((l) => l.trim());
+    assert.ok(lines.length > 0 && lines.length <= LINES, `hub/news/${file} needs 1 to ${LINES} lines, one for each thing people will notice`); for (const l of lines) assert.ok(l.length <= LETTERS, `hub/news/${file} has a line of more than ${LETTERS} letters`);
+  }
 });
 
 test('the real news is numbered in order and fits in a message', () => {
